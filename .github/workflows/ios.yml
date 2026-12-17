@@ -1,0 +1,37 @@
+name: Build iOS simulator app
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'ios/**'
+      - 'docs/**'
+      - '.github/workflows/ios.yml'
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Compile for the iOS Simulator
+        working-directory: ios
+        run: |
+          set -eo pipefail
+          xcodebuild -project Music.xcodeproj -scheme Music -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          cd build/Build/Products/Debug-iphonesimulator
+          test -f Music.app/docs/index.html
+          ditto -c -k --keepParent Music.app Music-iOS-Simulator.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Music-iOS-Simulator
+          path: ios/build/Build/Products/Debug-iphonesimulator/Music-iOS-Simulator.zip
+          if-no-files-found: error
+
