@@ -1,0 +1,14 @@
+.DS_Store
+node_modules/
+build/
+dist/
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+*.env
+*.local
+xcuserdata/
+DerivedData/
+.vscode/
+.idea/
