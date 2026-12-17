@@ -1,7 +1,7 @@
 importScripts('policy.js');
 const scope=new URL(self.registration.scope);
 const prefix='Music:'+scope.pathname+':';
-const version=prefix+'1.0.3';
+const version=prefix+'1.1.0';
 self.addEventListener('install',event=>event.waitUntil((async()=>{
   const cache=await caches.open(version);
   await cache.addAll(files.filter(f=>f!=='sw.js').concat('./'));
@@ -14,6 +14,19 @@ self.addEventListener('activate',event=>event.waitUntil((async()=>{
 self.addEventListener('fetch',event=>{
   const req=event.request,url=new URL(req.url);
   if(!/^https?:$/.test(url.protocol))return;
+  // Spotify's official SDK, API, accounts and media hosts are passed straight to the network.
+  // They are never cached and never rewritten.
+  if(externalAsset(url)){
+    event.respondWith((async()=>{try{return await fetch(req)}catch{return new Response(null,{status:503})}})());
+    return;
+  }
+  // Optional self-hosted Spotify proxy endpoints live beside the app (server.cjs) and are
+  // passed to the network when present; on static hosts they simply 404.
+  const relay=req.method==='GET'&&url.origin===scope.origin&&url.pathname.startsWith(scope.pathname+'api/spotify/')&&/^api\/spotify\/(status|search|track)$/.test(url.pathname.slice(scope.pathname.length));
+  if(relay){
+    event.respondWith((async()=>{try{return await fetch(req)}catch{return new Response(null,{status:503})}})());
+    return;
+  }
   if(req.method!=='GET'||!permitted(url,scope)){
     event.respondWith(new Response(null,{status:403}));return;
   }

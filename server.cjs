@@ -1,16 +1,100 @@
-// Optional self-hosted Node backend, with a restrictive asset allowlist and ad request filter.
+// Optional self-hosted Node backend: static assets behind a strict allowlist, plus thin
+// proxies for the official Spotify Web API (client-credentials flow, search only).
+// Set SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET to let anyone search without signing in.
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
 const {permitted}=require('./docs/policy.js');
+const sp=require('./docs/spotify.js');
 const root=new URL('http://localhost/');
 const mime={'.html':'text/html; charset=utf-8','.woff2':'font/woff2','.txt':'text/plain','.js':'text/javascript','.css':'text/css','.png':'image/png','.webp':'image/webp','.mp3':'audio/mpeg','.webmanifest':'application/manifest+json'};
+const searchCache=new Map(),CACHE_TTL=10*60*1000;
+let tokenCache={value:'',expiresAt:0,clientId:''};
+function jsonResponse(res,status,body){
+  const data=Buffer.from(JSON.stringify(body));
+  res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Content-Length':data.length,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+  res.end(data);
+}
+function spotifyConfigured(){return !!(process.env.SPOTIFY_CLIENT_ID&&process.env.SPOTIFY_CLIENT_SECRET)}
+async function spotifyToken(){
+  const clientId=process.env.SPOTIFY_CLIENT_ID;
+  if(tokenCache.value&&tokenCache.clientId===clientId&&Date.now()<tokenCache.expiresAt-60000)return {token:tokenCache.value};
+  const body=new URLSearchParams({grant_type:'client_credentials',client_id:clientId,client_secret:process.env.SPOTIFY_CLIENT_SECRET});
+  let r;
+  try{r=await fetch('https://accounts.spotify.com/api/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body})}
+  catch{return {status:502,body:{error:'spotify_unreachable'}}}
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok||!d.access_token)return {status:r.status===429?429:502,body:{error:'spotify_auth_failed'}};
+  tokenCache={value:d.access_token,expiresAt:Date.now()+(d.expires_in||3600)*1000,clientId};
+  return {token:tokenCache.value};
+}
+async function spotifySearch(q){
+  if(!spotifyConfigured())return {status:503,body:{error:'not_configured'}};
+  if(!q||q.length>160)return {status:400,body:{error:'bad_query'}};
+  const key=q.toLowerCase(),hit=searchCache.get(key);
+  if(hit&&Date.now()-hit.at<CACHE_TTL)return {status:200,body:hit.body};
+  const tok=await spotifyToken();
+  if(!tok.token)return {status:tok.status,body:tok.body};
+  const url='https://api.spotify.com/v1/search?'+new URLSearchParams({q,type:'track',limit:'15'});
+  let r;
+  try{r=await fetch(url,{headers:{Authorization:'Bearer '+tok.token}})}
+  catch{return {status:502,body:{error:'spotify_unreachable'}}}
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){
+    if(r.status===401)tokenCache={value:'',expiresAt:0,clientId:''};
+    const limited=r.status===429;
+    return {status:limited?429:502,body:{error:limited?'rate_limited':'spotify_error',message:(d&&d.error&&d.error.message)||''}};
+  }
+  const body={results:sp.normalizeSpotifySearch(d)};
+  if(searchCache.size>200)searchCache.delete(searchCache.keys().next().value);
+  searchCache.set(key,{at:Date.now(),body});
+  return {status:200,body};
+}
+async function spotifyTrack(id){
+  if(!spotifyConfigured())return {status:503,body:{error:'not_configured'}};
+  if(!/^[A-Za-z0-9]{22}$/.test(id))return {status:400,body:{error:'bad_id'}};
+  const key='track:'+id,hit=searchCache.get(key);
+  if(hit&&Date.now()-hit.at<CACHE_TTL)return {status:200,body:hit.body};
+  const tok=await spotifyToken();
+  if(!tok.token)return {status:tok.status,body:tok.body};
+  let r;
+  try{r=await fetch('https://api.spotify.com/v1/tracks/'+id,{headers:{Authorization:'Bearer '+tok.token}})}
+  catch{return {status:502,body:{error:'spotify_unreachable'}}}
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){
+    if(r.status===401)tokenCache={value:'',expiresAt:0,clientId:''};
+    const limited=r.status===429,missing=r.status===404;
+    return {status:limited?429:missing?404:502,body:{error:limited?'rate_limited':missing?'not_found':'spotify_error'}};
+  }
+  const track=sp.normalizeSpotifyTrack(d);
+  if(!track)return {status:404,body:{error:'not_found'}};
+  const body={track};
+  if(searchCache.size>200)searchCache.delete(searchCache.keys().next().value);
+  searchCache.set(key,{at:Date.now(),body});
+  return {status:200,body};
+}
 function serve(req,res){
   let u;
   try{u=new URL(req.url,root)}catch{res.writeHead(400);res.end();return}
+  if(u.pathname==='/api/spotify/status'){
+    if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405);res.end();return}
+    jsonResponse(res,200,{configured:spotifyConfigured()});return;
+  }
+  if(u.pathname==='/api/spotify/search'){
+    if(req.method!=='GET'){res.writeHead(405);res.end();return}
+    const q=(u.searchParams.get('q')||'').trim();
+    spotifySearch(q).then(r=>jsonResponse(res,r.status,r.body),()=>jsonResponse(res,502,{error:'spotify_error'}));
+    return;
+  }
+  if(u.pathname==='/api/spotify/track'){
+    if(req.method!=='GET'){res.writeHead(405);res.end();return}
+    const id=(u.searchParams.get('id')||'').trim();
+    spotifyTrack(id).then(r=>jsonResponse(res,r.status,r.body),()=>jsonResponse(res,502,{error:'spotify_error'}));
+    return;
+  }
   if(!['GET','HEAD'].includes(req.method)||!permitted(u,root)){res.writeHead(403);res.end();return}
   const file=path.join(__dirname,'docs',u.pathname==='/'?'index.html':u.pathname.slice(1));
   fs.readFile(file,(err,data)=>{
     if(err){res.writeHead(404);res.end();return}
-    const headers={'Content-Type':mime[path.extname(file)],'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Accept-Ranges':'bytes','Cache-Control':'no-cache'};
+    const headers={'Content-Type':mime[path.extname(file)],'X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','Accept-Ranges':'bytes','Cache-Control':'no-cache'};
     const range=/^bytes=(\d+)-(\d*)$/.exec(req.headers.range||'');
     if(range){
       const start=+range[1],end=Math.min(range[2]?+range[2]:data.length-1,data.length-1);
@@ -23,4 +107,3 @@ function serve(req,res){
 }
 if(require.main===module)http.createServer(serve).listen(Number(process.env.PORT)||4173,process.env.HOST||'127.0.0.1',()=>console.log('Music server ready'));
 module.exports=serve;
-

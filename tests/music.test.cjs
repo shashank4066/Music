@@ -1,6 +1,8 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),http=require('node:http');
-const {permitted,files}=require('../docs/policy.js');
+const {permitted,files,externalAsset}=require('../docs/policy.js');
+const spotify=require('../docs/spotify.js');
+const itunes=require('../docs/itunes.js');
 const scope=new URL('https://example.com/Music/');
 const source=f=>fs.readFileSync(path.join(__dirname,'../docs',f),'utf8');
 const data=vm.runInNewContext(source('catalog.js')+'\n'+source('synth.js')+'\n({catalog,spoken,mixes,daily,compose,recommend,promptedMix})',{Blob,Math,Float32Array,ArrayBuffer,DataView});
@@ -73,6 +75,113 @@ test('A cold service worker caches the complete app and serves it without a netw
   }
   for(const file of files.filter(f=>f!=='sw.js').concat('./'))assert.equal((await read(file)).status,200);
   assert.equal((await read('https://ads.example.net/ad')).status,403);
+  assert.equal((await read('https://api.spotify.com/v1/search')).status,503);
+  assert.equal((await read('https://audio-ssl.itunes.apple.com/preview.m4a')).status,503);
+  assert.equal((await read('api/spotify/status')).status,503);
+  assert.equal((await read('api/spotify/search?q=test')).status,503);
+  assert.equal((await read('api/spotify/../../secrets')).status,403);
+  assert.equal((await read('api/other')).status,403);
   assert.equal((await read('story0.mp3',{Range:'bytes=12-20'})).status,206);
+});
+test('Spotify helpers normalize search results and parse track links',()=>{
+  const list=spotify.normalizeSpotifySearch({tracks:{items:[{id:'4cOdK2wGLETKBW3PvgPWqT',name:'Never Gonna Give You Up',uri:'spotify:track:4cOdK2wGLETKBW3PvgPWqT',duration_ms:213573,artists:[{name:'Rick Astley'}],album:{name:'Whenever You Need Somebody',images:[{url:'https://i.scdn.co/image/small',width:64},{url:'https://i.scdn.co/image/big',width:640},{url:'https://i.scdn.co/image/mid',width:300}]}},{name:'Broken without id'},null]}});
+  assert.equal(list.length,1);
+  assert.deepEqual(list[0],{spotifyId:'4cOdK2wGLETKBW3PvgPWqT',title:'Never Gonna Give You Up',artist:'Rick Astley',album:'Whenever You Need Somebody',image:'https://i.scdn.co/image/mid',duration:213.6,uri:'spotify:track:4cOdK2wGLETKBW3PvgPWqT'});
+  assert.deepEqual(spotify.normalizeSpotifySearch(null),[]);
+  const id='4cOdK2wGLETKBW3PvgPWqT';
+  assert.equal(spotify.spotifyTrackFromLink('spotify:track:'+id),id);
+  assert.equal(spotify.spotifyTrackFromLink('https://open.spotify.com/track/'+id+'?si=abc'),id);
+  assert.equal(spotify.spotifyTrackFromLink('open.spotify.com/intl-de/track/'+id),id);
+  assert.equal(spotify.spotifyTrackFromLink('https://open.spotify.com/embed/track/'+id),null);
+  assert.equal(spotify.spotifyTrackFromLink('https://open.spotify.com/album/'+id),null);
+  assert.equal(spotify.spotifyTrackFromLink('https://evil.example/track/'+id),null);
+  assert.equal(spotify.spotifyTrackFromLink('hello world'),null);
+});
+test('iTunes helpers normalize preview clips and search URLs',()=>{
+  const list=itunes.normalizeITunesSearch({results:[{trackId:1,trackName:'Song',artistName:'Artist',collectionName:'Album',artworkUrl100:'https://is1-ssl.mzstatic.com/image/thumb/x/100x100bb.jpg',previewUrl:'https://audio-ssl.itunes.apple.com/preview.m4a',primaryGenreName:'Pop'},{trackName:'No preview'}]});
+  assert.equal(list.length,1);
+  assert.deepEqual(list[0],{trackId:'1',title:'Song',artist:'Artist',album:'Album',image:'https://is1-ssl.mzstatic.com/image/thumb/x/300x300bb.jpg',preview:'https://audio-ssl.itunes.apple.com/preview.m4a',duration:30,genre:'Pop'});
+  const url=new URL(itunes.itunesSearchUrl('never gonna give you up',15));
+  assert.equal(url.hostname,'itunes.apple.com');assert.equal(url.searchParams.get('term'),'never gonna give you up');assert.equal(url.searchParams.get('entity'),'song');
+});
+test('Policy allows only official Spotify and iTunes hosts through the network',()=>{
+  for(const ok of ['https://sdk.scdn.co/spotify-player.js','https://api.spotify.com/v1/search','https://accounts.spotify.com/api/token','https://i.scdn.co/image/x','https://open.spotify.com/oembed','https://audio-ssl.itunes.apple.com/a.m4a','https://itunes.apple.com/search','https://is1-ssl.mzstatic.com/image/x.jpg'])assert.equal(externalAsset(new URL(ok)),true,ok);
+  for(const no of ['http://api.spotify.com/v1/search','https://ads.example.net/ad','https://spotify.com.evil.example/x','https://invidious.example/latest_version?id=x','https://www.youtube.com/watch?v=x']){
+    assert.equal(externalAsset(new URL(no)),false,no);
+    assert.equal(permitted(new URL(no),scope),false,no);
+  }
+});
+test('Spotify search proxy reports status, caches results and requires credentials',async t=>{
+  const keys=['SPOTIFY_CLIENT_ID','SPOTIFY_CLIENT_SECRET'],old={};
+  for(const k of keys){old[k]=process.env[k];delete process.env[k]}
+  const realFetch=global.fetch;
+  const instance=http.createServer(require('../server.cjs'));
+  await new Promise(resolve=>instance.listen(0,'127.0.0.1',resolve));
+  t.after(()=>{instance.close();global.fetch=realFetch;for(const k of keys){if(old[k]===undefined)delete process.env[k];else process.env[k]=old[k]}});
+  const base='http://127.0.0.1:'+instance.address().port;
+  const json=async r=>{assert.match(r.headers.get('content-type'),/application\/json/);return r.json()};
+  assert.deepEqual(await json(await realFetch(base+'/api/spotify/status')),{configured:false});
+  const unconfigured=await realFetch(base+'/api/spotify/search?q=test');
+  assert.equal(unconfigured.status,503);await unconfigured.arrayBuffer();
+  process.env.SPOTIFY_CLIENT_ID='cid';process.env.SPOTIFY_CLIENT_SECRET='secret';
+  assert.deepEqual(await json(await realFetch(base+'/api/spotify/status')),{configured:true});
+  let tokenCalls=0,searchCalls=0;
+  const sample={tracks:{items:[{id:'4cOdK2wGLETKBW3PvgPWqT',name:'Never Gonna Give You Up',uri:'spotify:track:4cOdK2wGLETKBW3PvgPWqT',duration_ms:213573,artists:[{name:'Rick Astley'}],album:{name:'Whenever You Need Somebody',images:[{url:'https://i.scdn.co/image/x',width:640}]}}]}};
+  global.fetch=async (url,opts={})=>{
+    const u=String(url);
+    if(u==='https://accounts.spotify.com/api/token'){
+      tokenCalls++;assert.equal(opts.method,'POST');
+      const body=new URLSearchParams(String(opts.body));assert.equal(body.get('grant_type'),'client_credentials');assert.equal(body.get('client_id'),'cid');assert.equal(body.get('client_secret'),'secret');
+      return new Response(JSON.stringify({access_token:'tok',expires_in:3600}),{status:200,headers:{'Content-Type':'application/json'}});
+    }
+    if(u.startsWith('https://api.spotify.com/v1/search')){
+      searchCalls++;assert.equal(opts.headers.Authorization,'Bearer tok');
+      const p=new URL(u).searchParams;assert.equal(p.get('type'),'track');assert.equal(p.get('limit'),'15');
+      return new Response(JSON.stringify(sample),{status:200,headers:{'Content-Type':'application/json'}});
+    }
+    throw Error('unexpected '+u);
+  };
+  const first=await realFetch(base+'/api/spotify/search?q=Never%20Gonna');
+  assert.equal(first.status,200);
+  const body=await json(first);
+  assert.equal(body.results.length,1);assert.equal(body.results[0].title,'Never Gonna Give You Up');assert.equal(body.results[0].spotifyId,'4cOdK2wGLETKBW3PvgPWqT');
+  const second=await realFetch(base+'/api/spotify/search?q=never%20gonna');
+  assert.equal(second.status,200);assert.deepEqual(await json(second),body);
+  assert.equal(searchCalls,1);
+  assert.ok(tokenCalls>=1);
+  const bad=await realFetch(base+'/api/spotify/search?q='+encodeURIComponent('x'.repeat(161)));
+  assert.equal(bad.status,400);await bad.arrayBuffer();
+  // single-track lookup for pasted links (cached too)
+  global.fetch=async (url,opts={})=>{
+    const u=String(url);
+    if(u==='https://api.spotify.com/v1/tracks/4cOdK2wGLETKBW3PvgPWqT'){
+      assert.equal(opts.headers.Authorization,'Bearer tok');
+      return new Response(JSON.stringify(sample.tracks.items[0]),{status:200,headers:{'Content-Type':'application/json'}});
+    }
+    if(u==='https://api.spotify.com/v1/tracks/0000000000000000000000')return new Response('{}',{status:404,headers:{'Content-Type':'application/json'}});
+    throw Error('unexpected '+u);
+  };
+  const one=await realFetch(base+'/api/spotify/track?id=4cOdK2wGLETKBW3PvgPWqT');
+  assert.equal(one.status,200);
+  const oneBody=await json(one);
+  assert.equal(oneBody.track.title,'Never Gonna Give You Up');assert.equal(oneBody.track.artist,'Rick Astley');
+  const missing=await realFetch(base+'/api/spotify/track?id=0000000000000000000000');
+  assert.equal(missing.status,404);await missing.arrayBuffer();
+  const badId=await realFetch(base+'/api/spotify/track?id=../../me');
+  assert.equal(badId.status,400);await badId.arrayBuffer();
+  const wrongMethod=await realFetch(base+'/api/spotify/search?q=x',{method:'POST'});
+  assert.equal(wrongMethod.status,405);await wrongMethod.arrayBuffer();
+  const index=await realFetch(base+'/index.html');
+  assert.equal(index.headers.get('referrer-policy'),'strict-origin-when-cross-origin');await index.arrayBuffer();
+});
+test('App shell wires the new modules, SDK and strict CSP',()=>{
+  const html=source('index.html');
+  assert.ok(html.includes('<script defer src="itunes.js"></script>'));
+  assert.ok(html.includes('<script defer src="spotify.js"></script>'));
+  assert.ok(html.includes('script-src \'self\' https://sdk.scdn.co'));
+  assert.ok(html.includes('frame-src https://sdk.scdn.co'));
+  assert.ok(html.includes('media-src \'self\' blob: https://*.scdn.co https://*.spotifycdn.com https://*.itunes.apple.com'));
+  assert.ok(html.includes('name="referrer" content="strict-origin-when-cross-origin"'));
+  assert.ok(!/invidious|youtube|yt-dlp/i.test(source('app.js')));
 });
 

@@ -7,8 +7,9 @@
   <meta name="color-scheme" content="dark">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="description" content="Play music, discover personal mixes and build a library on your device.">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="description" content="Play music, discover personal mixes and build a library on your device, with real-time Spotify search and playback.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://sdk.scdn.co; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.scdn.co https://*.spotifycdn.com https://*.mzstatic.com; media-src 'self' blob: https://*.scdn.co https://*.spotifycdn.com https://*.itunes.apple.com; connect-src 'self' https://api.spotify.com https://accounts.spotify.com https://open.spotify.com https://*.scdn.co https://itunes.apple.com; object-src 'none'; base-uri 'none'; frame-src https://sdk.scdn.co; form-action 'none'">
   <title>Music</title>
   <link rel="icon" href="icon192.png">
   <link rel="apple-touch-icon" href="icon180.png">
@@ -17,6 +18,8 @@
   <script defer src="icons.js"></script>
   <script defer src="synth.js"></script>
   <script defer src="catalog.js"></script>
+  <script defer src="spotify.js"></script>
+  <script defer src="itunes.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
