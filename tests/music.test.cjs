@@ -3,7 +3,14 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),http
 const {permitted,files}=require('../docs/policy.js');
 const scope=new URL('https://example.com/Music/');
 const source=f=>fs.readFileSync(path.join(__dirname,'../docs',f),'utf8');
-const data=vm.runInNewContext(source('catalog.js')+'\n'+source('synth.js')+'\n({catalog,spoken,mixes,daily,compose,recommend})',{Blob});
+const data=vm.runInNewContext(source('catalog.js')+'\n'+source('synth.js')+'\n({catalog,spoken,mixes,daily,compose,recommend,promptedMix})',{Blob,Math,Float32Array,ArrayBuffer,DataView});
+test('Prompted playlists match mood, tempo, length and artist',()=>{
+  const find=q=>data.promptedMix(q,data.catalog,prefs()).map(id=>data.catalog.find(t=>t.id===id));
+  assert.equal(find('5 fast songs').length,5);
+  assert.equal(find('Play Nia Blue')[0].artist,'Nia Blue');
+  assert.ok(find('chill study music')[0].bpm<find('gym workout')[0].bpm);
+  assert.equal(find('119 bpm')[0].bpm,119);
+});
 const prefs=()=>({likes:[],plays:{},hidden:[],saved:[],recent:[]});
 
 test('Every mix entry resolves and every album has two tracks',()=>{

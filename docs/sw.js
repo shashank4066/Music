@@ -1,7 +1,7 @@
 importScripts('policy.js');
 const scope=new URL(self.registration.scope);
 const prefix='Music:'+scope.pathname+':';
-const version=prefix+'1.0.2';
+const version=prefix+'1.0.3';
 self.addEventListener('install',event=>event.waitUntil((async()=>{
   const cache=await caches.open(version);
   await cache.addAll(files.filter(f=>f!=='sw.js').concat('./'));

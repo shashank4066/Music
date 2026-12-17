@@ -8,7 +8,7 @@ const btn=(a,icon,label,cls='',size=21,fill=false)=>`<button class="icon ${cls}"
 const chip=(a,name,active=false)=>`<button class="chip ${active?'chosen':''}" data-do="${h(a)}">${h(name)}</button>`;
 const option=(a,icon,name)=>`<button class="option" data-do="${h(a)}">${svg(icon,19)}${h(name)}</button>`;
 const fmt=n=>Number.isFinite(n)?Math.floor(n/60)+':'+String(Math.floor(n%60)).padStart(2,'0'):'–:––';
-const clock=n=>Math.floor(n/3600)?Math.floor(n/3600)+' hr '+Math.floor(n%3600/60)+' min':Math.floor(n/60)+' min';
+const clock=n=>n<60?Math.ceil(n)+' sec':Math.floor(n/3600)?Math.floor(n/3600)+' hr '+Math.floor(n%3600/60)+' min':Math.floor(n/60)+' min';
 const qty=n=>n+' song'+(n===1?'':'s');
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 let saved={};
@@ -19,15 +19,14 @@ const state=Object.assign({
   shuffle:false,repeat:0,auto:true,volume:.7,speed:1,marks:{},id:'t17',queue:[],past:[],source:'p0',position:0
 },saved);
 const save=()=>{try{localStorage.setItem('music-v1',JSON.stringify(state))}catch{}};
-let toastTimer,menuId,installPrompt,timer,deadline=0,search='',category='All',libKind='',libQuery='',libSort='Recents',libOpen=false;
-let panel='',full=false,sort='Custom order',filter='',activeList=[],trackUrl,recorded=false,restore=true;
+let toastTimer,installPrompt,timer,deadline=0,search='',category='All',libKind='',libQuery='',libSort='Recents',libOpen=false;
+let panel='',full=false,sort='Custom order',filter='',activeList=[],trackUrl,recorded=false;
 const mobile=()=>matchMedia('(max-width: 760px)').matches;
 let db,locals=[],tracks=[...catalog,...spoken];
 const track=id=>tracks.find(t=>t.id===id);
 const now=()=>track(state.id)||catalog[0];
 const isSong=id=>!!track(id);
 const clean=ids=>ids.filter(isSong);
-const songIds=()=>tracks.filter(t=>t.type==='Music').map(t=>t.id);
 const route=()=>location.hash.slice(1)||'home';
 const recs=(anchor,off=0)=>recommend(tracks,state,anchor,off);
 function message(text){
@@ -46,7 +45,7 @@ function collection(id){
   if(id==='liked')return {id,name:'Liked Songs',art:-1,ids:clean(state.likes),kind:'Playlist'};
   if(id==='files')return {id,name:'Local Files',art:-2,ids:locals.map(t=>t.id),kind:'Folder'};
   if(id==='history')return {id,name:'Recently played',art:8,ids:clean(state.recent),kind:'History'};
-  if(id==='discover')return {id,name:'Discover Weekly',art:9,ids:recs(null,9).slice(0,18),kind:'Playlist'};
+  if(id==='discover')return {id,name:'Discover Weekly',art:9,ids:recommend(tracks,state,null,9,7).slice(0,18),kind:'Playlist'};
   if(id==='radio')return {id,name:now().name+' Radio',art:now().art,ids:recs(now()).slice(0,18),kind:'Radio'};
   if(id==='show'||id==='book'){
     const t=spoken[id==='show'?0:2];
@@ -122,6 +121,11 @@ function avatar(){return `<button class="avatar" aria-label="Profile and setting
 function library(){
   const ids=values([...state.pins,...state.custom.map(c=>c.id),...state.saved,'liked','files']);
   let list=ids.map(collection).filter(Boolean).filter(x=>(!libKind||x.kind+'s'===libKind)&&x.name.toLowerCase().includes(libQuery.toLowerCase()));
+  if(libSort==='Recents'&&state.recent.length){
+    const rank=o=>{const pin=state.pins.indexOf(o.id);if(pin>=0)return pin-1000;
+      const recent=state.recent.findIndex(id=>o.ids.includes(id));return recent<0?100:recent};
+    list.sort((a,b)=>rank(a)-rank(b));
+  }
   if(libSort==='Alphabetical')list.sort((a,b)=>a.name.localeCompare(b.name));
   if(libSort==='Creator')list.sort((a,b)=>describe(a).localeCompare(describe(b)));
   const content=`<div class="libhead"><button data-do="collapse" class="libtitle" title="Your Library">${svg('library-big',23)}<b>Your Library</b></button><button data-do="create" class="create">${svg('plus',18)}Create</button>${btn('widen','maximize-2','Expand library','',17)}</div>
@@ -172,7 +176,7 @@ function detail(o){
     files?btn('import','upload','Import audio'):liked||history?'':artist?`<button class="outline" data-do="save:${o.id}">${state.saved.includes(o.id)?'Following':'Follow'}</button>`:btn('save:'+o.id,state.saved.includes(o.id)?'circle-check':'circle-plus','Save to Your Library',state.saved.includes(o.id)?'green':'',30);
   const count=ids.length;
   const by=o.artist||(o.editable||liked||files||history?state.name:'Music');
-  const also=artist?shelf('Discography',['a'+o.art],'album'):o.kind==='Album'?shelf('More like this',recs(track(ids[0])).slice(0,8),'similar'):'';
+  const also=artist?shelf('Discography',['a'+o.art],'album'):o.kind==='Album'?shelf('More like this',recs(track(ids[0])).slice(0,8),'similar'):o.editable&&count?shelf('Recommended',recs(track(ids[0])).filter(id=>!ids.includes(id)).slice(0,8),'additions'):'';
   const duration=ids.reduce((n,id)=>n+(track(id).duration||0),0);
   if(filter)ids=ids.filter(id=>(track(id).name+' '+track(id).artist).toLowerCase().includes(filter.toLowerCase()));
   if(sort!=='Custom order')ids.sort((a,b)=>sort==='Duration'?track(a).duration-track(b).duration:track(a)[sort==='Title'?'name':'artist'].localeCompare(track(b)[sort==='Title'?'name':'artist']));
@@ -270,6 +274,8 @@ function loadSong(){
   if('mediaSession' in navigator&&'MediaMetadata' in window)navigator.mediaSession.metadata=new MediaMetadata({title:t.name,artist:t.artist,album:t.album,artwork:[{src:'icon512.png',sizes:'512x512',type:'image/png'}]});
 }
 function resume(){
+  if(state.equalizer?.some(n=>n))connectEQ();
+  if(eqContext?.state==='suspended')eqContext.resume();
   if(!audio.getAttribute('src'))loadSong();
   audio.play().catch(e=>{if(e.name!=='AbortError')message('Playback unavailable. Try another track or format.')});
 }
@@ -311,7 +317,7 @@ audio.onpause=()=>{persistPosition();playback();paintMain()};
 audio.onplay=()=>{
   state.recent=[state.id,...exclude(state.recent,state.id)].slice(0,50);
   if(!recorded){state.plays[state.id]=(state.plays[state.id]||0)+1;recorded=true}
-  save();playback();paintMain();
+  save();playback();library();paintMain();
 };
 audio.ontimeupdate=tick;
 setInterval(()=>{if(!audio.paused)persistPosition()},5000);
@@ -362,12 +368,52 @@ function context(id){
   ];
   modal(o.name,options.map(v=>option(...v)).join(''));
 }
+const presets={Flat:[0,0,0,0,0,0],Bass:[6,4,1,0,0,0],Vocal:[-3,-1,2,4,3,0],Acoustic:[3,2,0,2,3,3]};
+const bands=[60,150,400,1000,2400,10000];
+let eqContext,eqNodes,preamp;
+function updateEQ(){
+  if(!eqNodes)return;
+  eqNodes.forEach((node,i)=>node.gain.setTargetAtTime(state.equalizer[i],eqContext.currentTime,.02));
+  preamp.gain.setTargetAtTime(Math.pow(10,-Math.max(0,...state.equalizer)/20),eqContext.currentTime,.02);
+}
+function connectEQ(){
+  if(eqContext||!window.AudioContext)return;
+  eqContext=new AudioContext();
+  const source=eqContext.createMediaElementSource(audio);
+  preamp=eqContext.createGain();
+  eqNodes=bands.map((freq,i)=>{
+    const f=eqContext.createBiquadFilter();f.type=i===0?'lowshelf':i===5?'highshelf':'peaking';
+    f.frequency.value=freq;f.Q.value=1;return f;
+  });
+  source.connect(preamp);eqNodes.reduce((node,next)=>node.connect(next),preamp).connect(eqContext.destination);
+  eqContext.resume();updateEQ();
+}
+function showEqualizer(){
+  if(!window.AudioContext){message('Equalizer unavailable on this device');return}
+  state.equalizer=state.equalizer||presets.Flat.slice();
+  connectEQ();updateEQ();
+  modal('Equalizer','<div class="eqpresets">'+Object.keys(presets).map(p=>chip('preset:'+p,p,presets[p].join()===state.equalizer.join())).join('')+'</div>'+
+    bands.map((freq,i)=>'<label class="eqrow"><span>'+freq+' Hz</span><input aria-label="'+freq+' Hz" data-band="'+i+'" type="range" min="-12" max="12" value="'+state.equalizer[i]+'" style="--pct:'+((state.equalizer[i]+12)/24*100)+'%"><span>'+state.equalizer[i]+' dB</span></label>').join(''));
+}
+function makePrompt(){
+  modal('Prompted playlist','<p>Describe the music you want. Music looks for artists, genres, moods and tempos in your library.</p><form id="promptform"><textarea maxlength="180" id="prompt" required aria-label="Describe your mix" placeholder="Chill electronic music for a night drive"></textarea><button class="primary">Make playlist</button></form>');
+  $('prompt').focus();
+  $('promptform').onsubmit=e=>{
+    e.preventDefault();const input=$('prompt').value.trim();if(!input)return;
+    const ids=promptedMix(input,tracks,state);
+    if(!ids.length){message('No songs available');dialog.close();return}
+    const id='u'+uid();
+    state.custom.unshift({id,ids,name:input.slice(0,70),description:'Made from your library'});
+    dialog.close();save();render();go(id);
+  };
+}
 function settings(){
   modal('Settings',`<div class="userrow">${avatar()}<b>${h(state.name)}</b>${btn('name','pencil','Edit name')}</div>`+
     option('import','upload','Import audio files')+option('open:files','folder-open','Local Files')+
     option('open:history','history','Listening history')+
     option('auto',state.auto?'circle-check':'circle-plus','Autoplay similar songs · '+(state.auto?'On':'Off'))+
     option('speed','audio-lines','Playback speed · '+state.speed+'×')+option('timer','timer','Sleep timer')+
+    option('equalizer','sliders-horizontal','Equalizer')+option('stats','history','Your listening stats')+
     option('resetprefs','rotate-ccw','Restore hidden songs and tiles')+
     option('install','circle-arrow-down','Install Music')+option('keys','keyboard','Keyboard shortcuts')+
     '<p>Music stores your library and listening preferences on this device. Recommendations use likes, plays, artists and genres. The included tracks are original demos.</p>');
@@ -451,7 +497,14 @@ function act(spec,el){
       side();break;
     }
     case 'jump':select(state.queue[+id],state.queue.slice(+id+1),state.source);break;
-    case 'create':modal('Create',option('newlist','list-plus','New playlist')+option('import','upload','Import audio files'));break;
+    case 'create':modal('Create',option('newlist','list-plus','New playlist')+option('prompt','sparkles','Prompted playlist')+option('import','upload','Import audio files'));break;
+    case 'prompt':makePrompt();break;
+    case 'equalizer':showEqualizer();break;
+    case 'preset':state.equalizer=presets[id].slice();showEqualizer();break;
+    case 'stats':{
+      const stats=Object.entries(state.plays).filter(([key])=>track(key)).sort((a,b)=>b[1]-a[1]);
+      modal('Your listening stats','<p>'+stats.length+' different tracks • '+state.likes.length+' liked</p>'+stats.slice(0,10).map(([key,n],i)=>option('play:'+key,'play',(i+1)+'. '+track(key).name+' · '+n+(n===1?' play':' plays'))).join(''));break;
+    }
     case 'newlist':playlistEditor(null,id);break;
     case 'edit':playlistEditor(id);break;
     case 'choose':modal('Add to playlist',option('newlist:'+id,'plus','New playlist')+state.custom.map(p=>option('add:'+p.id+':'+id,'list-music',p.name)).join(''));break;
@@ -563,6 +616,7 @@ function refocus(id,pos){
 document.addEventListener('input',e=>{
   const el=e.target,id=el.id,v=el.value,pos=el.selectionStart;
   if(el.classList.contains('volume')){audio.volume=state.volume=+v/100;el.style.setProperty('--pct',v+'%');save()}
+  if(el.dataset.band!==undefined){state.equalizer[el.dataset.band]=+v;el.nextElementSibling.textContent=v+' dB';el.style.setProperty('--pct',((+v+12)/24*100)+'%');updateEQ();save()}
   if(el.classList.contains('seek'))seek(+v/1000*(audio.duration||now().duration));
   if(id==='query'||id==='qmobile'){
     search=v;

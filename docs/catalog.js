@@ -1,3 +1,26 @@
+// Small local vocabulary for prompted mixes. No prompts leave the device.
+function promptedMix(input,tracks,prefs){
+  const q=input.toLowerCase(),keywords=q.match(/[a-z0-9]+/g)||[];
+  const calm=/calm|mellow|quiet|chill|slow|relax|read|study|focus|sleep|rain|soft|morning/.test(q);
+  const lively=/dance|party|workout|gym|running|run |upbeat|fast|energetic|energy/.test(q);
+  const night=/night|drive|road|dark/.test(q);
+  const bpm=Number(q.match(/(\d+)\s*bpm/)?.[1]);
+  const count=Math.min(32,Math.max(1,Number(q.match(/\b(\d{1,2})\b(?!\s*bpm)(?:\s+[a-z-]+){0,5}\s+(?:tracks|songs)\b/)?.[1]||12)));
+  const pool=recommend(tracks,prefs).map(id=>tracks.find(t=>t.id===id));
+  function score(t){
+    const tempo=t.bpm||95;
+    let value=(q.includes(t.artist.toLowerCase())?40:0)+(q.includes(t.genre.toLowerCase())?25:0);
+    if(calm)value+=(114-tempo)/3;
+    if(lively)value+=(tempo-89)/3;
+    if(night&&['Electronic','R&B','Hip-Hop'].includes(t.genre))value+=8;
+    if(bpm)value-=Math.abs(bpm-tempo)/2;
+    if(/new|discover|unheard/.test(q)&&!prefs.plays[t.id])value+=12;
+    if(/favou?rite|liked/.test(q)&&prefs.likes.includes(t.id))value+=20;
+    const words=(t.name+' '+t.artist+' '+t.album).toLowerCase().split(/\s+/);
+    return value+keywords.filter(k=>k.length>=4&&words.includes(k)).length*4;
+  }
+  return pool.sort((a,b)=>score(b)-score(a)).slice(0,count).map(t=>t.id);
+}
 const albums=[
   ['Eli Vale','After Hours','Neon Heart','Low Light','Electronic',108,'#922433'],
   ['Ayla Rose','Bloom','Daylight','Mango Season','Indie',97,'#226a81'],
@@ -51,7 +74,7 @@ const shuffled=list=>{
   return a;
 };
 // Visible and local signals only. A rotating, deterministic tie-break keeps the feed stable for the day.
-function recommend(tracks,prefs,anchor,offset=0){
+function recommend(tracks,prefs,anchor,offset=0,period=1){
   const genre={},artist={};
   function signal(t,n){
     if(!t)return;
@@ -62,7 +85,7 @@ function recommend(tracks,prefs,anchor,offset=0){
   for(const id of prefs.likes)signal(byId.get(id),3);
   for(const [id,count] of Object.entries(prefs.plays))signal(byId.get(id),Math.min(4,count*.8));
   for(const id of prefs.hidden)signal(byId.get(id),-3);
-  const day=Math.floor(Date.now()/86400000);
+  const day=Math.floor(Date.now()/(86400000*period));
   function score(t){
     const affinity=anchor ? (anchor.artist===t.artist?13:0)+(anchor.genre===t.genre?10:0)+Math.max(0,4-Math.abs((anchor.bpm||90)-(t.bpm||90))/6) : 0;
     return affinity+Math.min(7,genre[t.genre]||0)+Math.min(6,artist[t.artist]||0)+(prefs.saved.includes('r'+t.art)?2:0)
