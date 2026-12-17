@@ -1,10 +1,11 @@
 importScripts('policy.js');
 const scope=new URL(self.registration.scope);
 const prefix='Music:'+scope.pathname+':';
-const version=prefix+'1.1.0';
+const version=prefix+'1.1.1';
 self.addEventListener('install',event=>event.waitUntil((async()=>{
   const cache=await caches.open(version);
-  await cache.addAll(files.filter(f=>f!=='sw.js').concat('./'));
+  // Bypass the HTTP cache for every file so a new worker never stores stale copies of the app.
+  await cache.addAll(files.filter(f=>f!=='sw.js').concat('./').map(f=>new Request(f,{cache:'reload'})));
   await self.skipWaiting();
 })()));
 self.addEventListener('activate',event=>event.waitUntil((async()=>{

@@ -56,14 +56,18 @@ test('The backend serves all app files, honors range requests and denies ads',as
   assert.equal(permitted(new URL('https://other.example/Music/app.js'),scope),false);
 });
 test('A cold service worker caches the complete app and serves it without a network',async()=>{
-  const handlers={},cache=new Map();
-  const storage={async addAll(paths){for(const name of paths){
-    const b=fs.readFileSync(path.join(__dirname,'../docs',name==='./'?'index.html':name));
-    cache.set(new URL(name,scope).href,new Response(b));
+  const handlers={},cache=new Map(),added=[];
+  const storage={async addAll(paths){for(const item of paths){
+    const rel=typeof item==='string'?item:new URL(item.url).pathname.slice(scope.pathname.length)||'./';
+    added.push(item);
+    const b=fs.readFileSync(path.join(__dirname,'../docs',rel==='./'?'index.html':rel));
+    cache.set(new URL(rel,scope).href,new Response(b));
   }},async match(r){return cache.get(r.url)?.clone()}};
+  // Browsers resolve relative Request URLs against the worker script; mirror that for the test.
+  class ScopedRequest extends Request{constructor(input,init){super(typeof input==='string'?new URL(input,new URL('sw.js',scope)).href:input,init)}}
   const context={
     self:{registration:{scope:scope.href},addEventListener:(name,handler)=>handlers[name]=handler,skipWaiting(){},clients:{claim(){}}},
-    caches:{async open(){return storage},async keys(){return []}},URL,Response,importScripts(){},fetch(){throw Error('unexpected network request')}
+    caches:{async open(){return storage},async keys(){return []}},URL,Response,Request:ScopedRequest,importScripts(){},fetch(){throw Error('unexpected network request')}
   };
   vm.runInNewContext(source('policy.js')+'\n'+source('sw.js'),context);
   let pending;
@@ -74,6 +78,12 @@ test('A cold service worker caches the complete app and serves it without a netw
     return await pending;
   }
   for(const file of files.filter(f=>f!=='sw.js').concat('./'))assert.equal((await read(file)).status,200);
+  // The install step must revalidate every file with the network (cache: 'reload') so a new
+  // service-worker version can never be populated from stale HTTP-cached app files.
+  assert.equal(added.length,files.length);
+  assert.ok(added.every(r=>r instanceof Request&&r.cache==='reload'));
+  assert.ok(source('app.js').includes("navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'})"));
+  assert.ok(source('app.js').includes("addEventListener('controllerchange'"));
   assert.equal((await read('https://ads.example.net/ad')).status,403);
   assert.equal((await read('https://api.spotify.com/v1/search')).status,503);
   assert.equal((await read('https://audio-ssl.itunes.apple.com/preview.m4a')).status,503);
@@ -103,6 +113,16 @@ test('iTunes helpers normalize preview clips and search URLs',()=>{
   assert.deepEqual(list[0],{trackId:'1',title:'Song',artist:'Artist',album:'Album',image:'https://is1-ssl.mzstatic.com/image/thumb/x/300x300bb.jpg',preview:'https://audio-ssl.itunes.apple.com/preview.m4a',duration:30,genre:'Pop'});
   const url=new URL(itunes.itunesSearchUrl('never gonna give you up',15));
   assert.equal(url.hostname,'itunes.apple.com');assert.equal(url.searchParams.get('term'),'never gonna give you up');assert.equal(url.searchParams.get('entity'),'song');
+  // Metadata enhancement for imported local files: title match required, artist disambiguates.
+  const mk=(trackName,artistName,collectionName)=>({trackId:Math.random(),trackName,artistName,collectionName,artworkUrl100:'https://is1-ssl.mzstatic.com/image/thumb/x/100x100bb.jpg',previewUrl:'https://audio-ssl.itunes.apple.com/p.m4a',primaryGenreName:'Rock'});
+  const json={results:[mk('Never Gonna Give You Up','Rick Astley','Whenever You Need Somebody'),mk('Never Gonna Give You Up (Live)','Some Cover Band','Live Album')]};
+  const hit=itunes.matchITunesMetadata(json,{title:'never gonna give you up',artist:'Rick Astley'});
+  assert.equal(hit.artist,'Rick Astley');assert.equal(hit.album,'Whenever You Need Somebody');assert.equal(hit.image,'https://is1-ssl.mzstatic.com/image/thumb/x/300x300bb.jpg');
+  assert.equal(itunes.matchITunesMetadata(json,{title:'Never Gonna Give You Up',artist:''}).artist,'Rick Astley');
+  assert.equal(itunes.matchITunesMetadata(json,{title:'Never Gonna Give You Up',artist:'Totally Different Artist'}),null);
+  assert.equal(itunes.matchITunesMetadata(json,{title:'Completely Different Song',artist:'Rick Astley'}),null);
+  assert.equal(itunes.matchITunesMetadata({results:[]},{title:'x'}),null);
+  assert.ok(source('app.js').includes('enhanceLocalTrack'));
 });
 test('Policy allows only official Spotify and iTunes hosts through the network',()=>{
   for(const ok of ['https://sdk.scdn.co/spotify-player.js','https://api.spotify.com/v1/search','https://accounts.spotify.com/api/token','https://i.scdn.co/image/x','https://open.spotify.com/oembed','https://audio-ssl.itunes.apple.com/a.m4a','https://itunes.apple.com/search','https://is1-ssl.mzstatic.com/image/x.jpg'])assert.equal(externalAsset(new URL(ok)),true,ok);

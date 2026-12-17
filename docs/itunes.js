@@ -25,4 +25,26 @@ function normalizeITunesSearch(json){
 function itunesSearchUrl(term,limit=15){
   return 'https://itunes.apple.com/search?'+new URLSearchParams({term,media:'music',entity:'song',limit:String(limit)});
 }
-if(typeof module!=='undefined'&&module.exports)module.exports={itunesArtwork,normalizeITunesTrack,normalizeITunesSearch,itunesSearchUrl};
+// Used to enrich imported local files with official metadata and cover art (never audio).
+function itunesKey(s){
+  return String(s||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+    .replace(/\([^)]*\)|\[[^\]]*\]/g,' ').replace(/[^a-z0-9]+/g,' ').trim();
+}
+function matchITunesMetadata(json,{title,artist}={}){
+  const tKey=itunesKey(title);
+  if(!tKey)return null;
+  const list=normalizeITunesSearch(json);
+  const candidates=list.filter(x=>{
+    const k=itunesKey(x.title);
+    return k===tKey||k.startsWith(tKey+' ')||k.endsWith(' '+tKey);
+  });
+  if(!candidates.length)return null;
+  const aKey=itunesKey(artist),artistKnown=!!aKey&&!['local artist','unknown artist'].includes(aKey);
+  let pick;
+  if(artistKnown){
+    pick=candidates.find(x=>{const k=itunesKey(x.artist);return k.includes(aKey)||aKey.includes(k)});
+    if(!pick)return null;
+  }else pick=candidates[0];
+  return {title:pick.title,artist:pick.artist,album:pick.album,image:pick.image,genre:pick.genre};
+}
+if(typeof module!=='undefined'&&module.exports)module.exports={itunesArtwork,normalizeITunesTrack,normalizeITunesSearch,itunesSearchUrl,itunesKey,matchITunesMetadata};
