@@ -1266,6 +1266,13 @@ function addToPlaylist(pid,id){
   if(!list.ids.includes(id))list.ids.push(id);
   save();library();paintMain();message('Added to '+list.name);
 }
+// Share links point at whatever public address the app is opened on (for example a custom
+// domain) and fall back to the hosted site inside native apps that use a loopback address.
+function shareBase(){
+  const host=location.hostname;
+  if(/^https?:$/.test(location.protocol)&&host&&!['localhost','127.0.0.1','music.invalid'].includes(host)&&!host.endsWith('.local'))return location.origin+location.pathname;
+  return 'https://shashank4066.github.io/Music/';
+}
 async function share(id){
   const shared=track(id);
   if(shared?.local){message('Local audio stays on this device');return}
