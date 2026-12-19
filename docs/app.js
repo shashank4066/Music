@@ -209,6 +209,20 @@ function uniquePicks(){
 function importCard(){
   return `<div class="importcard"><div class="lines"><b>Play full songs free — search the web or use your files</b><small>Search above for whole songs, or import MP3, M4A, WAV, FLAC and OGG files that stay on this device. Artwork and metadata for local files are filled in from the iTunes Search API.</small></div><button class="primary" data-do="import">Import audio files</button></div>`;
 }
+function searchEmptyHTML(){
+  const q=search.trim(),key=spKeyForCurrent();
+  if(!q||spotifyTrackFromLink(q)||youtubeVideoFromLink(q))return '';
+  const yt=key&&ytState.key===key?ytState:null;
+  const sp=key&&spSearchState.key===key?spSearchState:null;
+  const hasOnline=!!((yt&&yt.status==='ok'&&yt.results.length)||(sp&&sp.status==='ok'&&sp.results.length));
+  const pending=!!key&&((!yt||yt.status==='pending')||(!sp||sp.status==='pending'));
+  if(hasOnline||pending)return '';
+  return '<div class="empty"><h2>Nothing in your library for “'+h(search)+'”</h2>Search above for full songs, import your own audio files, or paste a video link.</div>';
+}
+function paintSearchEmpty(){
+  const box=$('searchempty');
+  if(box&&box.dataset.empty==='1')box.innerHTML=searchEmptyHTML();
+}
 function results(){
   const q=search.trim().toLowerCase();
   const field=`<div class="mobilequery"><h1>Search</h1><input aria-label="Search" id="qmobile" type="search" value="${h(search)}" placeholder="What do you want to play?"></div>`;
@@ -217,12 +231,13 @@ function results(){
     return `<button data-do="open:g${i}" style="background:${a.color}">${h(g)}${art(a)}</button>`;
   }).join('')}</div>`+shelf('Explore playlists',mixes.map(x=>x.id),'explore',true);
   const group=values([...mixes,...daily,...state.custom,...albums,...albums.map(a=>collection('r'+a.art)),collection('show'),collection('book')].filter(o=>o.name.toLowerCase().includes(q)).map(o=>o.id));
-  const ids=tracks.filter(t=>[t.name,t.artist,t.album,t.genre,t.type].join(' ').toLowerCase().includes(q)).map(t=>t.id);
+  const ids=[...catalog,...spoken,...locals,...spSaved(),...ytSaved()].filter(t=>[t.name,t.artist,t.album,t.genre,t.type].join(' ').toLowerCase().includes(q)).map(t=>t.id);
   const spLink=!!spotifyTrackFromLink(search.trim()),ytLink=!spLink&&!!youtubeVideoFromLink(search.trim());
+  const localEmpty=!ids.length&&!group.length;
   // Full-song results have no visible heading on purpose: they blend straight into the search page.
   const youtube=spLink?'':`<section class="spsearch ytsearch" id="ytsearch" aria-label="Full songs"><div id="ytresults">${ytResultsHTML()}</div></section>`;
   const spotify=ytLink?'':`<section class="spsearch" id="spsearch"><div class="heading"><h2>Spotify</h2><span class="spstatus">${spSaved().length?'Library · '+spSaved().length+' saved':''}</span></div><div id="spresults">${spResultsHTML()}</div></section>`;
-  return field+(ids.length?'<h2>Songs and episodes</h2>'+rows(ids):'')+shelf('Artists, albums and playlists',group,'matches',true)+(!ids.length&&!group.length&&!ytLink?'<div class="empty"><h2>Nothing in your library for “'+h(search)+'”</h2>Search above for full songs, import your own audio files, or paste a video link.</div>':'')+youtube+importCard()+spotify;
+  return field+(ids.length?'<h2>Songs and episodes</h2>'+rows(ids):'')+shelf('Artists, albums and playlists',group,'matches',true)+(localEmpty?`<div id="searchempty" data-empty="1">${searchEmptyHTML()}</div>`:'')+youtube+importCard()+spotify;
 }
 // ---- Spotify search (official Web API) ----
 const spSearchKey=q=>q.toLowerCase().trim();
@@ -257,7 +272,7 @@ function spResultsHTML(){
   if(!st.results.length)return `<p class="sphint">No Spotify tracks for “${h(search.trim())}”.</p>`;
   return `<div class="songlist">${st.results.map((t,i)=>spRow(t,i)).join('')}</div>`;
 }
-function paintSPResults(){const box=$('spresults');if(box)box.innerHTML=spResultsHTML()}
+function paintSPResults(){const box=$('spresults');if(box)box.innerHTML=spResultsHTML();paintSearchEmpty()}
 function setSPSearch(key,status,list){
   spSearchState={key,status,results:(list||[]).map(spTrack).filter(Boolean)};
   syncTracks();paintSPResults();
@@ -357,7 +372,7 @@ function ytResultsHTML(){
   if(!st.results.length)return `<p class="sphint">No full songs found for “${h(trimmed)}”.</p>`;
   return `<div class="songlist">${st.results.map((t,i)=>ytRow(t,i)).join('')}</div>`;
 }
-function paintYTResults(){const box=$('ytresults');if(box)box.innerHTML=ytResultsHTML()}
+function paintYTResults(){const box=$('ytresults');if(box)box.innerHTML=ytResultsHTML();paintSearchEmpty()}
 function setYTSearch(key,status,list){
   ytState={key,status,results:(list||[]).map(ytTrack).filter(Boolean)};
   syncTracks();paintYTResults();

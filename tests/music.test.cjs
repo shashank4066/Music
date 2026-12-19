@@ -416,6 +416,38 @@ test('shareBase falls back to lofimusic.in for local/native hosts and preserves 
   const html=source('index.html');
   assert.ok(html.includes('<link rel="canonical" href="https://lofimusic.in/">'));
   assert.ok(html.includes('<meta property="og:url" content="https://lofimusic.in/">'));
-  assert.ok(source('sw.js').includes("prefix+'1.5.2'"));
+  assert.ok(source('sw.js').includes("prefix+'1.5.3'"));
+});
+test('Search hides the empty-library banner while searching or when online results exist',()=>{
+  const app=source('app.js');
+  const match=app.match(/function searchEmptyHTML\(\)\{[\s\S]*?\n\}/);
+  assert.ok(match,'searchEmptyHTML function found');
+  const run=ctx=>vm.runInNewContext(match[0]+'; searchEmptyHTML()',{
+    search:ctx.search,
+    spKeyForCurrent:()=>ctx.search.trim().length>=2?ctx.search.trim().toLowerCase():'',
+    spotifyTrackFromLink:spotify.spotifyTrackFromLink,
+    youtubeVideoFromLink:youtube.youtubeVideoFromLink,
+    ytState:ctx.ytState,
+    spSearchState:ctx.spSearchState,
+    h:s=>String(s)
+  });
+  const key='honey singh';
+  // Pending online search hides the banner
+  assert.equal(run({search:key,ytState:{key:'',status:'idle',results:[]},spSearchState:{key:'',status:'idle',results:[]}}),'');
+  assert.equal(run({search:key,ytState:{key,status:'pending',results:[]},spSearchState:{key,status:'need_auth',results:[]}}),'');
+  // Online full-song results hide the banner even when Spotify needs auth
+  assert.equal(run({search:key,ytState:{key,status:'ok',results:[{id:'yt1'}]},spSearchState:{key,status:'need_auth',results:[]}}),'');
+  // Spotify results hide the banner even when full-song search returned nothing
+  assert.equal(run({search:key,ytState:{key,status:'ok',results:[]},spSearchState:{key,status:'ok',results:[{id:'sp1'}]}}),'');
+  // Banner appears only when both online searches finish with no results
+  assert.ok(run({search:key,ytState:{key,status:'ok',results:[]},spSearchState:{key,status:'need_auth',results:[]}}).includes('Nothing in your library'));
+  // Single-character query (no online search) still shows the banner
+  assert.ok(run({search:'z',ytState:{key:'',status:'idle',results:[]},spSearchState:{key:'',status:'idle',results:[]}}).includes('Nothing in your library'));
+  // Links never show the banner
+  assert.equal(run({search:'https://youtu.be/dQw4w9WgXcQ',ytState:{key:'',status:'idle',results:[]},spSearchState:{key:'',status:'idle',results:[]}}),'');
+  assert.equal(run({search:'https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT',ytState:{key:'',status:'idle',results:[]},spSearchState:{key:'',status:'idle',results:[]}}),'');
+  assert.ok(app.includes('paintYTResults(){const box=$(\'ytresults\');if(box)box.innerHTML=ytResultsHTML();paintSearchEmpty()}'));
+  assert.ok(app.includes('paintSPResults(){const box=$(\'spresults\');if(box)box.innerHTML=spResultsHTML();paintSearchEmpty()}'));
+  assert.ok(app.includes('const ids=[...catalog,...spoken,...locals,...spSaved(),...ytSaved()].filter('));
 });
 
