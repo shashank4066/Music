@@ -121,7 +121,7 @@ jobs:
             - **Windows x64**: Music-Windows-x64.zip — extract and run Music.exe
             - **Android**: Music-Android.apk — install on Android 8.0+
             - **Linux x64**: Music-Linux-amd64.deb (Debian/Ubuntu 24.04+) or Music-Linux-x64.tar.gz (extract and run ./Music)
-            - **Web / iOS**: https://shashank4066.github.io/Music/ (Add to Home Screen on iPhone/iPad)
+            - **Web / iOS**: https://lofimusic.in/ (Add to Home Screen on iPhone/iPad)
           files: dist/*
           fail_on_unmatched_files: true
       - name: Refresh downloads/ in the repository

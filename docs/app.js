@@ -1271,7 +1271,7 @@ function addToPlaylist(pid,id){
 function shareBase(){
   const host=location.hostname;
   if(/^https?:$/.test(location.protocol)&&host&&!['localhost','127.0.0.1','music.invalid'].includes(host)&&!host.endsWith('.local'))return location.origin+location.pathname;
-  return 'https://shashank4066.github.io/Music/';
+  return 'https://lofimusic.in/';
 }
 async function share(id){
   const shared=track(id);

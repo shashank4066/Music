@@ -402,4 +402,20 @@ test('App shell wires the new modules, SDK and strict CSP',()=>{
   assert.equal(youtube.YOUTUBE_KEYLESS_SOURCES.length>=4,true);
   assert.ok(youtube.YOUTUBE_KEYLESS_SOURCES.every(s=>s.kind==='piped'||s.kind==='invidious'));
 });
+test('shareBase falls back to lofimusic.in for local/native hosts and preserves public origins',()=>{
+  const app=source('app.js');
+  const match=app.match(/function shareBase\(\)\{[\s\S]*?\n\}/);
+  assert.ok(match,'shareBase function found');
+  const run=loc=>vm.runInNewContext(match[0]+'; shareBase()',{location:loc});
+  assert.equal(run({protocol:'http:',hostname:'localhost',origin:'http://localhost:8080',pathname:'/'}),'https://lofimusic.in/');
+  assert.equal(run({protocol:'http:',hostname:'127.0.0.1',origin:'http://127.0.0.1:8080',pathname:'/'}),'https://lofimusic.in/');
+  assert.equal(run({protocol:'https:',hostname:'music.invalid',origin:'https://music.invalid',pathname:'/'}),'https://lofimusic.in/');
+  assert.equal(run({protocol:'https:',hostname:'app.local',origin:'https://app.local',pathname:'/'}),'https://lofimusic.in/');
+  assert.equal(run({protocol:'https:',hostname:'lofimusic.in',origin:'https://lofimusic.in',pathname:'/'}),'https://lofimusic.in/');
+  assert.equal(run({protocol:'https:',hostname:'example.com',origin:'https://example.com',pathname:'/music/'}),'https://example.com/music/');
+  const html=source('index.html');
+  assert.ok(html.includes('<link rel="canonical" href="https://lofimusic.in/">'));
+  assert.ok(html.includes('<meta property="og:url" content="https://lofimusic.in/">'));
+  assert.ok(source('sw.js').includes("prefix+'1.5.2'"));
+});
 
