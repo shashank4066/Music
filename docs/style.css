@@ -178,13 +178,20 @@ dialog form{text-align:right}
 .eqrow input[type=range]::-webkit-slider-thumb{opacity:1}
 @media(min-width:921px) and (max-width:1440px){.libhead{gap:3px;padding:17px 2px 15px 9px}.libtitle{gap:7px;font-size:15px}.libhead .icon{width:27px}.create{padding:0 10px;font-size:13px}}
 .libitem .mixart b,.tile .mixart b{display:none}
-/* Official Spotify / iTunes preview surfaces */
+/* Official Spotify / YouTube full songs / iTunes preview surfaces */
 .art.photo{background:#222}.art.photo img{width:100%;height:100%;object-fit:cover;display:block}
 .spsearch,.itsearch{margin-top:26px;padding-top:14px;border-top:1px solid #ffffff12}
 .spstatus{font-size:12px;font-weight:550;color:var(--muted);text-align:right}
-.spsong,.itsong{grid-template-columns:minmax(0,1.5fr) 76px 38px 34px 34px}
+.spsong,.ytsong,.itsong{grid-template-columns:minmax(0,1.5fr) 76px 38px 34px 34px}
 .spbadge,.itbadge{justify-self:start;font-size:10px;font-weight:750;letter-spacing:.06em;text-transform:uppercase;padding:3px 8px;border-radius:20px;border:1px solid #ffffff26;color:#d6d6d6;background:#ffffff0a;white-space:nowrap}
 .itbadge{color:#ffd0e4;border-color:#ffd0e440}
+.ytbadge{color:#ffb3b3;border-color:#ff4d4d66;background:#ff000014}
+/* YouTube's official embedded player must stay visible while a YouTube song plays. */
+#ytbox{position:fixed;left:12px;bottom:92px;width:224px;height:126px;z-index:5;border-radius:8px;overflow:hidden;background:#000;box-shadow:0 10px 30px #000c}
+#ytbox[hidden]{display:none}
+#ytbox iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+#ytbox.big{z-index:10;border-radius:10px}
+.ytph{width:min(100%,calc(52vh * 16 / 9),calc(52dvh * 16 / 9));aspect-ratio:16/9;margin:auto;border-radius:8px;background:#000}
 .sphint{display:flex;flex-direction:column;align-items:flex-start;background:#191919;border:1px solid #ffffff10;border-radius:9px;padding:15px 17px;margin:10px 0 16px;color:var(--muted);font-size:14px}
 .sphint p{margin:0 0 7px}.sphint p:last-child{margin-bottom:0}
 .sphint .option{width:auto;background:#ffffff16;border-radius:30px;padding:9px 16px;margin-top:5px;font-weight:680;color:#fff}
@@ -197,6 +204,8 @@ dialog form{text-align:right}
 .splinkcard .art{width:54px}.splinkcard .lines{flex:1}.splinkcard .lines small{font-size:13px}
 .spimport{background:var(--green);color:#000;width:42px;height:42px}.spimport:hover{background:#3be477;color:#000}
 .spsteps{margin:10px 0 14px}.spsteps p{margin:8px 0;color:#e4e4e4}
+.spsteps a{color:#9fe8b6;text-decoration:underline}
+.spsteps code{font-size:12px;color:#9fe8b6;overflow-wrap:anywhere;user-select:all}
 .spuri{display:flex;align-items:center;gap:8px;background:#181818;border-radius:6px;padding:8px 10px;margin:6px 0 4px;flex-wrap:wrap}
 .spuri code{flex:1;min-width:0;font-size:12px;line-height:1.5;color:#9fe8b6;overflow-wrap:anywhere;user-select:all}
 #spcopyok{font-size:12px;font-weight:700;color:var(--green)}
@@ -206,11 +215,14 @@ dialog form{text-align:right}
 .spactions .option{width:auto;background:#ffffff12;border-radius:30px;padding:10px 16px;margin:4px 0 12px}
 .spactions .spnote{margin:4px 0 0}
 .importcard{display:flex;align-items:center;gap:16px;background:#ffffff0d;border:1px solid #ffffff14;border-radius:9px;padding:14px 16px;margin:6px 0 22px}
-.importcard .lines{flex:1}.importcard .lines b{font-size:15px;font-weight:680}.importcard .lines small{font-size:13px;line-height:1.45}
+.importcard .lines{flex:1;min-width:0}.importcard .lines b{font-size:15px;font-weight:680}.importcard .lines small{font-size:13px;line-height:1.45}
+.importcard .lines b,.importcard .lines small{white-space:normal;overflow:visible;text-overflow:clip}
 .importcard .primary{flex:none;padding:10px 18px;font-size:14px}
 @container(max-width:650px){
   .importcard{flex-direction:column;align-items:flex-start;gap:10px}
-  .spsong,.itsong{grid-template-columns:minmax(0,1fr) 34px 34px}
-  .spsong :is(.spbadge,[data-do^="enqueue:"]),.itsong :is(.itbadge,[data-do^="enqueue:"]){display:none}
+  .importcard .lines{align-self:stretch}
+  .spsong,.ytsong,.itsong{grid-template-columns:minmax(0,1fr) 34px 34px}
+  .spsong :is(.spbadge,[data-do^="enqueue:"]),.ytsong :is(.ytbadge,[data-do^="enqueue:"]),.itsong :is(.itbadge,[data-do^="enqueue:"]){display:none}
 }
+@media(max-width:760px){#ytbox{left:auto;right:8px;bottom:calc(136px + env(safe-area-inset-bottom));width:176px;height:99px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.spload svg{animation:none!important}}

@@ -3,6 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),http
 const {permitted,files,externalAsset}=require('../docs/policy.js');
 const spotify=require('../docs/spotify.js');
 const itunes=require('../docs/itunes.js');
+const youtube=require('../docs/youtube.js');
 const scope=new URL('https://example.com/Music/');
 const source=f=>fs.readFileSync(path.join(__dirname,'../docs',f),'utf8');
 const data=vm.runInNewContext(source('catalog.js')+'\n'+source('synth.js')+'\n({catalog,spoken,mixes,daily,compose,recommend,promptedMix})',{Blob,Math,Float32Array,ArrayBuffer,DataView});
@@ -87,9 +88,14 @@ test('A cold service worker caches the complete app and serves it without a netw
   assert.equal((await read('https://ads.example.net/ad')).status,403);
   assert.equal((await read('https://api.spotify.com/v1/search')).status,503);
   assert.equal((await read('https://audio-ssl.itunes.apple.com/preview.m4a')).status,503);
+  assert.equal((await read('https://www.youtube.com/iframe_api')).status,503);
+  assert.equal((await read('https://www.googleapis.com/youtube/v3/search?q=test')).status,503);
   assert.equal((await read('api/spotify/status')).status,503);
   assert.equal((await read('api/spotify/search?q=test')).status,503);
+  assert.equal((await read('api/youtube/status')).status,503);
+  assert.equal((await read('api/youtube/search?q=test')).status,503);
   assert.equal((await read('api/spotify/../../secrets')).status,403);
+  assert.equal((await read('api/youtube/../../secrets')).status,403);
   assert.equal((await read('api/other')).status,403);
   assert.equal((await read('story0.mp3',{Range:'bytes=12-20'})).status,206);
 });
@@ -124,12 +130,60 @@ test('iTunes helpers normalize preview clips and search URLs',()=>{
   assert.equal(itunes.matchITunesMetadata({results:[]},{title:'x'}),null);
   assert.ok(source('app.js').includes('enhanceLocalTrack'));
 });
-test('Policy allows only official Spotify and iTunes hosts through the network',()=>{
-  for(const ok of ['https://sdk.scdn.co/spotify-player.js','https://api.spotify.com/v1/search','https://accounts.spotify.com/api/token','https://i.scdn.co/image/x','https://open.spotify.com/oembed','https://audio-ssl.itunes.apple.com/a.m4a','https://itunes.apple.com/search','https://is1-ssl.mzstatic.com/image/x.jpg'])assert.equal(externalAsset(new URL(ok)),true,ok);
-  for(const no of ['http://api.spotify.com/v1/search','https://ads.example.net/ad','https://spotify.com.evil.example/x','https://invidious.example/latest_version?id=x','https://www.youtube.com/watch?v=x']){
+test('Policy allows only official Spotify, iTunes and YouTube hosts through the network',()=>{
+  for(const ok of ['https://sdk.scdn.co/spotify-player.js','https://api.spotify.com/v1/search','https://accounts.spotify.com/api/token','https://i.scdn.co/image/x','https://open.spotify.com/oembed','https://audio-ssl.itunes.apple.com/a.m4a','https://itunes.apple.com/search','https://is1-ssl.mzstatic.com/image/x.jpg','https://www.youtube.com/iframe_api','https://www.youtube.com/embed/dQw4w9WgXcQ','https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ','https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg','https://www.googleapis.com/youtube/v3/search'])assert.equal(externalAsset(new URL(ok)),true,ok);
+  for(const no of ['http://api.spotify.com/v1/search','http://www.youtube.com/iframe_api','https://ads.example.net/ad','https://spotify.com.evil.example/x','https://invidious.example/latest_version?id=x','https://youtube.com.evil.example/embed/x','https://yt-dlp.example/x']){
     assert.equal(externalAsset(new URL(no)),false,no);
     assert.equal(permitted(new URL(no),scope),false,no);
   }
+});
+test('YouTube helpers parse durations, titles, links and keep full-length songs',()=>{
+  assert.equal(youtube.parseYouTubeDuration('PT3M33S'),213);
+  assert.equal(youtube.parseYouTubeDuration('PT1H2M3S'),3723);
+  assert.equal(youtube.parseYouTubeDuration('P0D'),0);
+  assert.equal(youtube.parseYouTubeDuration('nonsense'),0);
+  const id='dQw4w9WgXcQ';
+  for(const link of ['https://www.youtube.com/watch?v='+id,'https://youtu.be/'+id+'?t=10','https://music.youtube.com/watch?v='+id+'&list=RDabc','https://m.youtube.com/watch?v='+id,'https://www.youtube.com/shorts/'+id,'https://www.youtube.com/embed/'+id,'youtube.com/watch?v='+id]){
+    assert.equal(youtube.youtubeVideoFromLink(link),id,link);
+  }
+  assert.equal(youtube.youtubeVideoFromLink('https://www.youtube.com/playlist?list=PL123'),null);
+  assert.equal(youtube.youtubeVideoFromLink('https://notyoutube.com/watch?v='+id),null);
+  assert.equal(youtube.youtubeVideoFromLink('never gonna give you up'),null);
+  assert.equal(youtube.youtubeVideoFromLink(''),null);
+  assert.equal(youtube.youtubeWatchUrl(id),'https://www.youtube.com/watch?v='+id);
+  const url=new URL(youtube.youtubeSearchUrl('rick astley','k&1',15));
+  assert.equal(url.origin+'/youtube/v3/search','https://www.googleapis.com/youtube/v3/search');
+  const p=url.searchParams;
+  assert.equal(p.get('key'),'k&1');assert.equal(p.get('q'),'rick astley');assert.equal(p.get('type'),'video');assert.equal(p.get('videoCategoryId'),'10');assert.equal(p.get('maxResults'),'15');
+  const vurl=new URL(youtube.youtubeVideosUrl(['dQw4w9WgXcQ','aaaaaaaaaaa'],'key'));
+  assert.equal(vurl.pathname,'/youtube/v3/videos');assert.equal(vurl.searchParams.get('id'),'dQw4w9WgXcQ,aaaaaaaaaaa');assert.equal(vurl.searchParams.get('key'),'key');
+  const search={items:[
+    {id:{videoId:'aaaaaaaaaaa'},snippet:{title:'Rick Astley - Never Gonna Give You Up (Official Music Video)',channelTitle:'Rick Astley',thumbnails:{medium:{url:'https://i.ytimg.com/vi/aaaaaaaaaaa/mqdefault.jpg'}}}},
+    {id:{videoId:'bbbbbbbbbbb'},snippet:{title:'Short clip',channelTitle:'Shorts Channel'}},
+    {id:{videoId:'ccccccccccc'},snippet:{title:'Full album',channelTitle:'Album Channel'}},
+    {id:{videoId:'ddddddddddd'},snippet:{title:'Live now',channelTitle:'Radio',liveBroadcastContent:'live'}},
+    {id:{videoId:'eeeeeeeeeee'},snippet:{title:'Blocked embed',channelTitle:'Label'}},
+    {id:{videoId:'fffffffffff'},snippet:{title:'Deleted video',channelTitle:'Nobody'}}
+  ]};
+  const videos={items:[
+    {id:'aaaaaaaaaaa',snippet:{title:'Rick Astley - Never Gonna Give You Up (Official Music Video)',channelTitle:'Rick Astley'},contentDetails:{duration:'PT3M33S'},status:{embeddable:true}},
+    {id:'bbbbbbbbbbb',contentDetails:{duration:'PT30S'},status:{embeddable:true}},
+    {id:'ccccccccccc',contentDetails:{duration:'PT1H2M'},status:{embeddable:true}},
+    {id:'ddddddddddd',contentDetails:{duration:'PT3M0S'},status:{embeddable:true}},
+    {id:'eeeeeeeeeee',contentDetails:{duration:'PT3M0S'},status:{embeddable:false}}
+  ]};
+  const list=youtube.normalizeYouTubeSearch(search,videos);
+  assert.equal(list.length,1);
+  assert.deepEqual(list[0],{videoId:'aaaaaaaaaaa',title:'Never Gonna Give You Up',artist:'Rick Astley',album:'YouTube',image:'https://i.ytimg.com/vi/aaaaaaaaaaa/mqdefault.jpg',duration:213});
+  // Without the details lookup no duration filter is applied, but live streams are still skipped.
+  const loose=youtube.normalizeYouTubeSearch(search);
+  assert.equal(loose.length,5);
+  assert.equal(youtube.normalizeYouTubeSearch(null,null).length,0);
+  const topic=youtube.youTubeTitleParts({title:'Adele - Hello (Official Audio)',channelTitle:'Adele - Topic'});
+  assert.equal(topic.artist,'Adele');assert.equal(topic.title,'Hello');
+  const plain=youtube.youTubeTitleParts({title:'Shape of You [Official Video]',channelTitle:'Ed Sheeran'});
+  assert.equal(plain.artist,'Ed Sheeran');assert.equal(plain.title,'Shape of You');
+  assert.equal(youtube.normalizeYouTubeSearch({items:[{id:{videoId:'aaaaaaaaaaa'},snippet:{title:'No thumb',channelTitle:'X'}}]}).pop().image,'https://i.ytimg.com/vi/aaaaaaaaaaa/mqdefault.jpg');
 });
 test('Spotify search proxy reports status, caches results and requires credentials',async t=>{
   const keys=['SPOTIFY_CLIENT_ID','SPOTIFY_CLIENT_SECRET'],old={};
@@ -194,14 +248,62 @@ test('Spotify search proxy reports status, caches results and requires credentia
   const index=await realFetch(base+'/index.html');
   assert.equal(index.headers.get('referrer-policy'),'strict-origin-when-cross-origin');await index.arrayBuffer();
 });
+test('YouTube search proxy reports status, caches full-song results and requires a key',async t=>{
+  const envKey='YOUTUBE_API_KEY',old=process.env[envKey],realFetch=global.fetch;
+  delete process.env[envKey];
+  const instance=http.createServer(require('../server.cjs'));
+  await new Promise(resolve=>instance.listen(0,'127.0.0.1',resolve));
+  t.after(()=>{instance.close();global.fetch=realFetch;if(old===undefined)delete process.env[envKey];else process.env[envKey]=old});
+  const base='http://127.0.0.1:'+instance.address().port;
+  const json=async r=>{assert.match(r.headers.get('content-type'),/application\/json/);return r.json()};
+  assert.deepEqual(await json(await realFetch(base+'/api/youtube/status')),{configured:false});
+  const unconfigured=await realFetch(base+'/api/youtube/search?q=test');
+  assert.equal(unconfigured.status,503);await unconfigured.arrayBuffer();
+  process.env[envKey]='yt-key';
+  assert.deepEqual(await json(await realFetch(base+'/api/youtube/status')),{configured:true});
+  let searches=0,lookups=0;
+  global.fetch=async url=>{
+    const u=new URL(String(url));
+    if(u.origin==='https://www.googleapis.com'&&u.pathname==='/youtube/v3/search'){
+      searches++;assert.equal(u.searchParams.get('key'),'yt-key');assert.equal(u.searchParams.get('type'),'video');assert.equal(u.searchParams.get('videoCategoryId'),'10');
+      return new Response(JSON.stringify({items:[{id:{videoId:'dQw4w9WgXcQ'},snippet:{title:'Rick Astley - Never Gonna Give You Up (Official Video)',channelTitle:'Rick Astley',thumbnails:{medium:{url:'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg'}}}}]}),{status:200,headers:{'Content-Type':'application/json'}});
+    }
+    if(u.origin==='https://www.googleapis.com'&&u.pathname==='/youtube/v3/videos'){
+      lookups++;assert.equal(u.searchParams.get('id'),'dQw4w9WgXcQ');assert.equal(u.searchParams.get('key'),'yt-key');
+      return new Response(JSON.stringify({items:[{id:'dQw4w9WgXcQ',contentDetails:{duration:'PT3M33S'},status:{embeddable:true}}]}),{status:200,headers:{'Content-Type':'application/json'}});
+    }
+    throw Error('unexpected '+url);
+  };
+  const first=await realFetch(base+'/api/youtube/search?q=Rick%20Astley');
+  assert.equal(first.status,200);
+  const body=await json(first);
+  assert.equal(body.results.length,1);
+  assert.deepEqual(body.results[0],{videoId:'dQw4w9WgXcQ',title:'Never Gonna Give You Up',artist:'Rick Astley',album:'YouTube',image:'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg',duration:213});
+  const second=await realFetch(base+'/api/youtube/search?q=rick%20astley');
+  assert.equal(second.status,200);assert.deepEqual(await json(second),body);
+  assert.equal(searches,1);assert.equal(lookups,1);
+  const bad=await realFetch(base+'/api/youtube/search?q='+encodeURIComponent('x'.repeat(161)));
+  assert.equal(bad.status,400);await bad.arrayBuffer();
+  const post=await realFetch(base+'/api/youtube/search?q=x',{method:'POST'});
+  assert.equal(post.status,405);await post.arrayBuffer();
+  // Quota errors surface as 429 so the app can explain the daily limit.
+  global.fetch=async()=>new Response(JSON.stringify({error:{errors:[{reason:'quotaExceeded'}]}}),{status:403,headers:{'Content-Type':'application/json'}});
+  const limited=await realFetch(base+'/api/youtube/search?q=another%20query');
+  assert.equal(limited.status,429);assert.equal((await json(limited)).error,'rate_limited');
+});
 test('App shell wires the new modules, SDK and strict CSP',()=>{
   const html=source('index.html');
   assert.ok(html.includes('<script defer src="itunes.js"></script>'));
   assert.ok(html.includes('<script defer src="spotify.js"></script>'));
-  assert.ok(html.includes('script-src \'self\' https://sdk.scdn.co'));
-  assert.ok(html.includes('frame-src https://sdk.scdn.co'));
+  assert.ok(html.includes('<script defer src="youtube.js"></script>'));
+  assert.ok(html.includes('id="ytbox"')&&html.includes('id="ytplayer"'));
+  assert.ok(html.includes('script-src \'self\' https://sdk.scdn.co https://www.youtube.com'));
+  assert.ok(html.includes('frame-src https://sdk.scdn.co https://www.youtube.com https://www.youtube-nocookie.com'));
+  assert.ok(html.includes('connect-src \'self\' https://api.spotify.com')&&html.includes('https://www.googleapis.com https://www.youtube.com'));
   assert.ok(html.includes('media-src \'self\' blob: https://*.scdn.co https://*.spotifycdn.com https://*.itunes.apple.com'));
   assert.ok(html.includes('name="referrer" content="strict-origin-when-cross-origin"'));
-  assert.ok(!/invidious|youtube|yt-dlp/i.test(source('app.js')));
+  // Only the official YouTube embedded player and Data API are used: no stream extraction.
+  const serverSource=fs.readFileSync(path.join(__dirname,'../server.cjs'),'utf8');
+  assert.ok(!/invidious|yt-dlp|youtubei\/|googlevideo|pipedapi|piped\./i.test(source('app.js')+source('youtube.js')+serverSource+source('sw.js')));
 });
 

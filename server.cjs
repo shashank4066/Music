@@ -1,9 +1,12 @@
 // Optional self-hosted Node backend: static assets behind a strict allowlist, plus thin
-// proxies for the official Spotify Web API (client-credentials flow, search only).
-// Set SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET to let anyone search without signing in.
+// proxies for the official Spotify Web API (client-credentials flow, search only) and the
+// official YouTube Data API v3 (search only; playback always uses YouTube's own embedded player).
+// Set SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET to let anyone search Spotify without signing in.
+// Set YOUTUBE_API_KEY to let anyone search full songs on YouTube from this server.
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
 const {permitted}=require('./docs/policy.js');
 const sp=require('./docs/spotify.js');
+const yt=require('./docs/youtube.js');
 const root=new URL('http://localhost/');
 const mime={'.html':'text/html; charset=utf-8','.woff2':'font/woff2','.txt':'text/plain','.js':'text/javascript','.css':'text/css','.png':'image/png','.webp':'image/webp','.mp3':'audio/mpeg','.webmanifest':'application/manifest+json'};
 const searchCache=new Map(),CACHE_TTL=10*60*1000;
@@ -71,9 +74,48 @@ async function spotifyTrack(id){
   searchCache.set(key,{at:Date.now(),body});
   return {status:200,body};
 }
+function youtubeConfigured(){return !!process.env.YOUTUBE_API_KEY}
+async function youtubeSearch(q){
+  if(!youtubeConfigured())return {status:503,body:{error:'not_configured'}};
+  if(!q||q.length>160)return {status:400,body:{error:'bad_query'}};
+  const key='yt:'+q.toLowerCase(),hit=searchCache.get(key);
+  if(hit&&Date.now()-hit.at<CACHE_TTL)return {status:200,body:hit.body};
+  const apiKey=process.env.YOUTUBE_API_KEY;
+  let r;
+  try{r=await fetch(yt.youtubeSearchUrl(q,apiKey,15))}
+  catch{return {status:502,body:{error:'youtube_unreachable'}}}
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){
+    const reason=String((d&&d.error&&d.error.errors&&d.error.errors[0]&&d.error.errors[0].reason)||'');
+    const limited=r.status===429||/quota|rateLimit|dailyLimit/i.test(reason);
+    return {status:limited?429:502,body:{error:limited?'rate_limited':'youtube_error',message:(d&&d.error&&d.error.message)||''}};
+  }
+  const items=Array.isArray(d.items)?d.items:[],ids=items.map(x=>x&&x.id&&x.id.videoId).filter(Boolean).slice(0,15);
+  let videos;
+  if(ids.length){
+    try{
+      const vr=await fetch(yt.youtubeVideosUrl(ids,apiKey));
+      if(vr.ok){const vd=await vr.json();if(vd&&Array.isArray(vd.items)&&vd.items.length)videos=vd}
+    }catch{}
+  }
+  const body={results:yt.normalizeYouTubeSearch(d,videos)};
+  if(searchCache.size>200)searchCache.delete(searchCache.keys().next().value);
+  searchCache.set(key,{at:Date.now(),body});
+  return {status:200,body};
+}
 function serve(req,res){
   let u;
   try{u=new URL(req.url,root)}catch{res.writeHead(400);res.end();return}
+  if(u.pathname==='/api/youtube/status'){
+    if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405);res.end();return}
+    jsonResponse(res,200,{configured:youtubeConfigured()});return;
+  }
+  if(u.pathname==='/api/youtube/search'){
+    if(req.method!=='GET'){res.writeHead(405);res.end();return}
+    const q=(u.searchParams.get('q')||'').trim();
+    youtubeSearch(q).then(r=>jsonResponse(res,r.status,r.body),()=>jsonResponse(res,502,{error:'youtube_error'}));
+    return;
+  }
   if(u.pathname==='/api/spotify/status'){
     if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405);res.end();return}
     jsonResponse(res,200,{configured:spotifyConfigured()});return;
