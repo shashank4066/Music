@@ -1276,7 +1276,7 @@ function shareBase(){
 async function share(id){
   const shared=track(id);
   if(shared?.local){message('Local audio stays on this device');return}
-  const url=shared?.sp?'https://open.spotify.com/track/'+shared.sp:shared?.yt?youtubeWatchUrl(shared.yt):(location.hostname.endsWith('github.io')?location.href.split('#')[0]:'https://shashank4066.github.io/Music/')+'#'+id;
+  const url=shared?.sp?'https://open.spotify.com/track/'+shared.sp:shared?.yt?youtubeWatchUrl(shared.yt):shareBase()+'#'+id;
   try{
     if(navigator.share)await navigator.share({title:item(id).name,url});
     else {await navigator.clipboard.writeText(url);message('Link copied')}
