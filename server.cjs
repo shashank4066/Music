@@ -1,8 +1,9 @@
 // Optional self-hosted Node backend: static assets behind a strict allowlist, plus thin
-// proxies for the official Spotify Web API (client-credentials flow, search only) and the
-// official YouTube Data API v3 (search only; playback always uses YouTube's own embedded player).
+// proxies for the official Spotify Web API (client-credentials flow, search only) and YouTube
+// search (official Data API v3 when YOUTUBE_API_KEY is set, otherwise keyless through public
+// front-end mirrors; playback always uses YouTube's own embedded player).
 // Set SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET to let anyone search Spotify without signing in.
-// Set YOUTUBE_API_KEY to let anyone search full songs on YouTube from this server.
+// YOUTUBE_API_KEY is optional: without it the server still answers keyless YouTube searches.
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
 const {permitted}=require('./docs/policy.js');
 const sp=require('./docs/spotify.js');
@@ -74,13 +75,17 @@ async function spotifyTrack(id){
   searchCache.set(key,{at:Date.now(),body});
   return {status:200,body};
 }
-function youtubeConfigured(){return !!process.env.YOUTUBE_API_KEY}
-async function youtubeSearch(q){
-  if(!youtubeConfigured())return {status:503,body:{error:'not_configured'}};
-  if(!q||q.length>160)return {status:400,body:{error:'bad_query'}};
-  const key='yt:'+q.toLowerCase(),hit=searchCache.get(key);
-  if(hit&&Date.now()-hit.at<CACHE_TTL)return {status:200,body:hit.body};
-  const apiKey=process.env.YOUTUBE_API_KEY;
+// YouTube search always works: with YOUTUBE_API_KEY it uses the official Data API v3 (and falls
+// back to keyless search when the key's quota is exhausted); without a key it searches keylessly
+// through public Piped/Invidious mirrors. Playback always uses YouTube's official IFrame player.
+function youtubeConfigured(){return true}
+function youtubeKey(){return String(process.env.YOUTUBE_API_KEY||'').trim()}
+function cacheYouTubeBody(key,body){
+  if(searchCache.size>200)searchCache.delete(searchCache.keys().next().value);
+  searchCache.set(key,{at:Date.now(),body});
+  return {status:200,body};
+}
+async function youtubeOfficialSearch(q,apiKey){
   let r;
   try{r=await fetch(yt.youtubeSearchUrl(q,apiKey,15))}
   catch{return {status:502,body:{error:'youtube_unreachable'}}}
@@ -98,17 +103,32 @@ async function youtubeSearch(q){
       if(vr.ok){const vd=await vr.json();if(vd&&Array.isArray(vd.items)&&vd.items.length)videos=vd}
     }catch{}
   }
-  const body={results:yt.normalizeYouTubeSearch(d,videos)};
-  if(searchCache.size>200)searchCache.delete(searchCache.keys().next().value);
-  searchCache.set(key,{at:Date.now(),body});
-  return {status:200,body};
+  return {status:200,body:{results:yt.normalizeYouTubeSearch(d,videos)}};
+}
+async function youtubeSearch(q){
+  if(!q||q.length>160)return {status:400,body:{error:'bad_query'}};
+  const key='yt:'+q.toLowerCase(),hit=searchCache.get(key);
+  if(hit&&Date.now()-hit.at<CACHE_TTL)return {status:200,body:hit.body};
+  let first=null;
+  const apiKey=youtubeKey();
+  if(apiKey){
+    const official=await youtubeOfficialSearch(q,apiKey);
+    if(official.status===200)return cacheYouTubeBody(key,official.body);
+    first=official;
+  }
+  try{
+    const results=await yt.keylessYouTubeSearch(q,{timeout:7000});
+    return cacheYouTubeBody(key,{results});
+  }catch{
+    return first||{status:502,body:{error:'youtube_unreachable'}};
+  }
 }
 function serve(req,res){
   let u;
   try{u=new URL(req.url,root)}catch{res.writeHead(400);res.end();return}
   if(u.pathname==='/api/youtube/status'){
     if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405);res.end();return}
-    jsonResponse(res,200,{configured:youtubeConfigured()});return;
+    jsonResponse(res,200,{configured:true,keyless:!youtubeKey()});return;
   }
   if(u.pathname==='/api/youtube/search'){
     if(req.method!=='GET'){res.writeHead(405);res.end();return}

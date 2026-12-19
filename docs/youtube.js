@@ -1,4 +1,5 @@
-// Helpers for the official YouTube Data API v3 (search) and YouTube IFrame Player API
+// Helpers for the official YouTube Data API v3 (optional keyed search), keyless search via public
+// Piped/Invidious front-end APIs (metadata only), and the official YouTube IFrame Player API
 // (playback). Songs play in full through YouTube's own embedded player, which is free and
 // ad-supported. No streams are extracted, redirected or cached.
 const YT_ID=/^[A-Za-z0-9_-]{11}$/;
@@ -94,4 +95,80 @@ function youtubeVideoFromLink(text){
   }
   return YT_ID.test(id)?id:null;
 }
-if(typeof module!=='undefined'&&module.exports)module.exports={parseYouTubeDuration,youTubeTitleParts,normalizeYouTubeSearch,youtubeSearchUrl,youtubeVideosUrl,youTubeOEmbedUrl,youtubeWatchUrl,youtubeVideoFromLink};
+// Keyless search: public YouTube front-ends expose search results as JSON without any API key.
+// Search is raced across mirrors (first usable list wins, first batch = the ones that usually
+// respond fastest). Only video ids, titles and durations are read; thumbnails always point at
+// i.ytimg.com and playback always happens in the official YouTube IFrame Player.
+const YOUTUBE_KEYLESS_SOURCES=[
+  {kind:'piped',base:'https://api.piped.private.coffee'},
+  {kind:'piped',base:'https://pipedapi.ducks.party'},
+  {kind:'invidious',base:'https://invidious.f5.si'},
+  {kind:'invidious',base:'https://yt.chocolatemoo53.com'},
+  {kind:'piped',base:'https://pipedapi.kavin.rocks'},
+  {kind:'piped',base:'https://pipedapi.leptons.xyz'},
+  {kind:'piped',base:'https://pipedapi.reallyaweso.me'},
+  {kind:'piped',base:'https://api.piped.yt'}
+];
+function keylessSearchUrl(source,term){
+  const q=encodeURIComponent(String(term||'').trim());
+  return source.kind==='invidious'
+    ? source.base+'/api/v1/search?q='+q+'&type=video&sort_by=relevance'
+    : source.base+'/search?q='+q+'&filter=videos';
+}
+function normalizeKeylessSearch(source,json){
+  const raw=source.kind==='invidious'?(Array.isArray(json)?json:null):(json&&Array.isArray(json.items)?json.items:null);
+  if(!raw)throw Error('unexpected search response');
+  const out=[],seen=new Set();
+  for(const item of raw){
+    if(out.length>=15)break;
+    if(!item||typeof item!=='object')continue;
+    let id='',title='',author='',duration=0;
+    if(source.kind==='invidious'){
+      if(item.type!=='video'||item.liveNow||item.isUpcoming||item.isShort)continue;
+      id=String(item.videoId||'');title=item.title;author=item.author;duration=Math.round(+item.lengthSeconds||0);
+      if(duration&&(duration<45||duration>15*60))continue;
+    }else{
+      if(item.type!=='stream'||item.isShort)continue;
+      const m=/[?&]v=([A-Za-z0-9_-]{11})(?:&|$)/.exec(String(item.url||''));id=m?m[1]:'';
+      title=item.title;author=item.uploaderName;duration=Math.round(+item.duration||0);
+      // Piped reports -1/0 for live or unknown durations; skip those along with clips and mixes.
+      if(!(duration>=45&&duration<=15*60))continue;
+    }
+    if(!YT_ID.test(id)||seen.has(id))continue;
+    const parts=youTubeTitleParts({title,channelTitle:author});
+    seen.add(id);
+    out.push({videoId:id,title:parts.title,artist:parts.artist,album:'YouTube',image:'https://i.ytimg.com/vi/'+id+'/mqdefault.jpg',duration});
+  }
+  return out;
+}
+function keylessUnavailable(){const e=Error('YouTube search is unavailable');e.code='unavailable';return e}
+async function keylessYouTubeSearch(term,options={}){
+  const sources=Array.isArray(options.sources)&&options.sources.length?options.sources:YOUTUBE_KEYLESS_SOURCES;
+  const fetchImpl=options.fetch||(typeof fetch==='function'?fetch:null);
+  const timeout=+options.timeout||7000,size=Math.max(1,+options.batch||4);
+  if(!fetchImpl||!String(term||'').trim())throw keylessUnavailable();
+  const race=group=>new Promise((resolve,reject)=>{
+    let left=group.length,empty=0,failed=0,done=false;
+    const finish=()=>{if(done||left>0)return;done=true;empty?resolve([]):reject(keylessUnavailable())};
+    for(const source of group){
+      const ctrl=typeof AbortController==='function'?new AbortController():null;
+      const timer=setTimeout(()=>{try{ctrl&&ctrl.abort()}catch{}},timeout);
+      Promise.resolve()
+        .then(()=>fetchImpl(keylessSearchUrl(source,term),{headers:{Accept:'application/json'},signal:ctrl?ctrl.signal:undefined}))
+        .then(r=>{if(!r||!r.ok)throw Error('http '+(r&&r.status));return r.json()})
+        .then(json=>{
+          if(done)return;
+          let list=[];
+          try{list=normalizeKeylessSearch(source,json)}catch{}
+          if(list.length){done=true;resolve(list);return}
+          empty++;left--;finish();
+        },()=>{if(done)return;failed++;left--;finish()})
+        .finally(()=>clearTimeout(timer));
+    }
+  });
+  for(let i=0;i<sources.length;i+=size){
+    try{return await race(sources.slice(i,i+size))}catch{}
+  }
+  throw keylessUnavailable();
+}
+if(typeof module!=='undefined'&&module.exports)module.exports={parseYouTubeDuration,youTubeTitleParts,normalizeYouTubeSearch,youtubeSearchUrl,youtubeVideosUrl,youTubeOEmbedUrl,youtubeWatchUrl,youtubeVideoFromLink,YOUTUBE_KEYLESS_SOURCES,keylessSearchUrl,normalizeKeylessSearch,keylessYouTubeSearch};

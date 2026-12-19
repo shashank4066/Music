@@ -1,7 +1,7 @@
 importScripts('policy.js');
 const scope=new URL(self.registration.scope);
 const prefix='Music:'+scope.pathname+':';
-const version=prefix+'1.2.0';
+const version=prefix+'1.3.0';
 self.addEventListener('install',event=>event.waitUntil((async()=>{
   const cache=await caches.open(version);
   // Bypass the HTTP cache for every file so a new worker never stores stale copies of the app.
@@ -15,8 +15,9 @@ self.addEventListener('activate',event=>event.waitUntil((async()=>{
 self.addEventListener('fetch',event=>{
   const req=event.request,url=new URL(req.url);
   if(!/^https?:$/.test(url.protocol))return;
-  // Spotify's and YouTube's official SDK, API, accounts, image and media hosts are passed
-  // straight to the network. They are never cached and never rewritten.
+  // Spotify's and YouTube's official SDK, API, accounts, image and media hosts (plus the public
+  // Piped/Invidious mirrors used for keyless search metadata) are passed straight to the
+  // network. They are never cached and never rewritten.
   if(externalAsset(url)){
     event.respondWith((async()=>{try{return await fetch(req)}catch{return new Response(null,{status:503})}})());
     return;

@@ -214,7 +214,7 @@ function results(){
   const group=values([...mixes,...daily,...state.custom,...albums,...albums.map(a=>collection('r'+a.art)),collection('show'),collection('book')].filter(o=>o.name.toLowerCase().includes(q)).map(o=>o.id));
   const ids=tracks.filter(t=>[t.name,t.artist,t.album,t.genre,t.type].join(' ').toLowerCase().includes(q)).map(t=>t.id);
   const spLink=!!spotifyTrackFromLink(search.trim()),ytLink=!spLink&&!!youtubeVideoFromLink(search.trim());
-  const youtube=spLink?'':`<section class="spsearch ytsearch" id="ytsearch"><div class="heading"><h2>YouTube · Full songs</h2><span class="spstatus">Free · official player, full length</span></div><div id="ytresults">${ytResultsHTML()}</div></section>`;
+  const youtube=spLink?'':`<section class="spsearch ytsearch" id="ytsearch"><div class="heading"><h2>YouTube · Full songs</h2><span class="spstatus">${ytHasUserKey()||ytServer?'Free · official player, full length':'Free · no API key needed'}</span></div><div id="ytresults">${ytResultsHTML()}</div></section>`;
   const previews=spLink||ytLink?'':`<section class="itsearch" id="itsearch"><div class="heading"><h2>30-second previews</h2><span class="spstatus">iTunes Search API · clips only, not full songs</span></div><div id="itresults">${itResultsHTML()}</div></section>`;
   const spotify=ytLink?'':`<section class="spsearch" id="spsearch"><div class="heading"><h2>Spotify</h2><span class="spstatus">${spSaved().length?'Library · '+spSaved().length+' saved':''}</span></div><div id="spresults">${spResultsHTML()}</div></section>`;
   return field+(ids.length?'<h2>Songs and episodes</h2>'+rows(ids):'')+shelf('Artists, albums and playlists',group,'matches',true)+(!ids.length&&!group.length&&!ytLink?'<div class="empty"><h2>Nothing in your library for “'+h(search)+'”</h2>Search YouTube for full songs below, import your own audio files, or paste a YouTube link.</div>':'')+youtube+previews+importCard()+spotify;
@@ -413,10 +413,9 @@ function ytResultsHTML(){
   }
   const st=ytState.key===key?ytState:null;
   if(!st||st.status==='pending')return `<p class="sphint spload">${svg('audio-lines',18)} Searching YouTube…</p>`;
-  if(st.status==='need_key')return `<div class="sphint"><p>Play whole songs for free through YouTube's official embedded player. Add a free YouTube Data API key once to search inside Music — or paste any YouTube link in the search box.</p>${option('ytsettings','play','Set up YouTube (free)')}</div>`;
-  if(st.status==='bad_key')return `<div class="sphint"><p>YouTube rejected the API key. Make sure the YouTube Data API v3 is enabled for that key and that HTTP referrer restrictions include this site.</p>${option('ytsettings','settings','YouTube settings')}</div>`;
+  if(st.status==='bad_key')return `<div class="sphint"><p>YouTube rejected the API key saved in Settings. Fix the key there, or remove it to use the free keyless search.</p>${option('ytsettings','settings','YouTube settings')}</div>`;
   if(st.status==='rate_limit')return `<div class="sphint"><p>YouTube's free daily search quota is used up for now. Paste a YouTube link to play a song, or try searching again tomorrow.</p></div>`;
-  if(st.status==='error')return `<div class="sphint"><p>YouTube search failed. Check your connection and try again.</p>${option('ytsettings','settings','YouTube settings')}</div>`;
+  if(st.status==='error')return `<div class="sphint"><p>YouTube search is temporarily unavailable — the free public search mirrors did not respond. Paste a YouTube link to play a song, or try again in a moment.</p>${option('ytretry','refresh-cw','Try again')}${option('ytsettings','settings','YouTube settings')}</div>`;
   if(!st.results.length)return `<p class="sphint">No full songs found on YouTube for “${h(trimmed)}”.</p>`;
   return `<div class="songlist">${st.results.map((t,i)=>ytRow(t,i)).join('')}</div>`;
 }
@@ -425,15 +424,14 @@ function setYTSearch(key,status,list){
   ytState={key,status,results:(list||[]).map(ytTrack).filter(Boolean)};
   syncTracks();paintYTResults();
 }
-const ytKeyReady=()=>ytServer||!!(state.ytApiKey||'').trim();
+const ytHasUserKey=()=>!!(state.ytApiKey||'').trim();
 function syncYTSearch(){
   if(route()!=='search'){clearTimeout(ytDebounce);return}
   const q=search.trim(),key=spKeyForCurrent();
   if(!key||spotifyTrackFromLink(q)||youtubeVideoFromLink(q)){clearTimeout(ytDebounce);ytReqToken++;ytPendingKey='';return}
-  if(ytState.key===key&&['ok','need_key','bad_key','error','rate_limit'].includes(ytState.status))return;
+  if(ytState.key===key&&['ok','bad_key','error','rate_limit'].includes(ytState.status))return;
   if(ytPendingKey===key)return;
   clearTimeout(ytDebounce);
-  if(!ytKeyReady()){setYTSearch(key,'need_key',[]);return}
   if(ytCache.has(key)){setYTSearch(key,'ok',ytCache.get(key));return}
   ytPendingKey=key;ytState={key,status:'pending',results:[]};
   ytDebounce=setTimeout(()=>runYTSearch(q,key),380);
@@ -450,24 +448,10 @@ async function runYTSearch(q,key){
   }catch(err){
     if(token!==ytReqToken||spKeyForCurrent()!==key||route()!=='search')return;
     const code=err&&err.code;
-    setYTSearch(key,code==='need_key'?'need_key':code==='bad_key'?'bad_key':code==='rate_limit'?'rate_limit':'error',[]);
+    setYTSearch(key,code==='bad_key'?'bad_key':code==='rate_limit'?'rate_limit':'error',[]);
   }
 }
-async function ytSearchAPI(q){
-  // 1) Self-hosted server proxy using its own API key (when available).
-  if(ytServer){
-    let r=null;
-    try{r=await fetch('/api/youtube/search?q='+encodeURIComponent(q))}
-    catch{throw spErr('network','Could not reach the server')}
-    if(r.ok){const d=await r.json().catch(()=>({}));return Array.isArray(d.results)?d.results:[]}
-    if(r.status===429||r.status===403)throw spErr('rate_limit');
-    if(r.status===503){ytServer=false}
-    else throw spErr('error');
-    // 503 means the server has no key: fall through to the user's own key.
-  }
-  // 2) Direct official Data API v3 call with the user's free API key.
-  const key=(state.ytApiKey||'').trim();
-  if(!key)throw spErr('need_key');
+async function ytOfficialSearch(q,key){
   let r;
   try{r=await fetch(youtubeSearchUrl(q,key,15))}catch{throw spErr('network','Could not reach YouTube')}
   const data=await r.json().catch(()=>({}));
@@ -486,6 +470,30 @@ async function ytSearchAPI(q){
     }catch{}
   }
   return normalizeYouTubeSearch(data,videos);
+}
+async function ytSearchAPI(q){
+  let firstErr=null;
+  // 1) Self-hosted server proxy (uses the server's API key, or keyless search server-side).
+  if(ytServer){
+    let r=null;
+    try{r=await fetch('/api/youtube/search?q='+encodeURIComponent(q))}catch{}
+    if(r&&r.ok){const d=await r.json().catch(()=>({}));if(Array.isArray(d.results))return d.results}
+    if(r&&r.status===429)firstErr=spErr('rate_limit');
+    if(r&&r.status===503){ytServer=false;firstErr=firstErr||spErr('error')}
+  }
+  // 2) The user's own free official YouTube Data API v3 key, when saved in Settings.
+  const key=(state.ytApiKey||'').trim();
+  if(key){
+    try{return await ytOfficialSearch(q,key)}
+    catch(err){
+      // A wrong key should be reported; quota or network trouble falls back to keyless search.
+      if(err&&err.code==='bad_key')throw err;
+      firstErr=firstErr||err;
+    }
+  }
+  // 3) Keyless search through public Piped/Invidious mirrors (no API key needed).
+  try{return await keylessYouTubeSearch(q)}
+  catch{throw firstErr||spErr('unavailable','YouTube search is unavailable')}
 }
 async function saveYTTrack(t){
   if(!t||!t.yt)return;
@@ -552,21 +560,23 @@ async function saveYTLink(videoId){
   message('Added to your YouTube library');
 }
 function ytSettings(){
-  const hasKey=!!(state.ytApiKey||'').trim();
-  modal('YouTube · full songs',`<p>Full songs play for free through YouTube's official embedded player, with YouTube's own ads kept intact. Searching inside Music uses the official YouTube Data API v3 and needs a free API key (the default quota allows about 100 searches per day). You can also paste any YouTube link in the search box — that works without a key.</p>
+  const hasKey=ytHasUserKey();
+  modal('YouTube · full songs',`<p>Full songs play for free through YouTube's official embedded player, with YouTube's own ads kept intact. <b>Searching needs no API key:</b> Music looks up matching videos through public YouTube front-ends (Piped/Invidious mirrors) and plays them in YouTube's own player. No streams are extracted, proxied or downloaded.</p>
+    <div class="spactions">${hasKey?`<p class="spconnected">${svg('circle-check',18)} Official YouTube search is ready</p>${option('ytclear','x','Remove API key')}`:`<p class="spnote">Using free keyless search. Public mirrors are run by volunteers, so search can occasionally be slow or unavailable — pasting a YouTube link always works${ytServer?', and this server searches YouTube for you':''}.</p>`}${ytServer&&hasKey?'<p class="spnote">This server can also search YouTube for you. Playback still uses YouTube\'s official player.</p>':''}</div>
+    <p><b>Optional:</b> add your own free YouTube Data API key for faster official search (about 100 searches per day on the free quota). It is stored only in this browser and is never required.</p>
     <div class="spsteps">
       <p><b>1.</b> Open <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">Google Cloud Console → YouTube Data API v3</a> and click <b>Enable</b>. No billing is needed.</p>
       <p><b>2.</b> Go to <b>Credentials → Create credentials → API key</b> and copy the key.</p>
       <p><b>3.</b> Recommended: restrict the key to HTTP referrers <code>${h(location.origin)}/*</code> and to the YouTube Data API v3.</p>
       <p><b>4.</b> Paste the key here and save.</p>
     </div>
-    <form id="ytkeyform"><input id="ytkey" aria-label="YouTube API key" placeholder="YouTube Data API key" value="${h(state.ytApiKey||'')}" autocomplete="off" spellcheck="false"><button class="primary">Save</button></form>
-    <div class="spactions">${hasKey?`<p class="spconnected">${svg('circle-check',18)} YouTube search is ready</p>${option('ytclear','x','Remove API key')}`:''}${ytServer?'<p class="spnote">This server can search YouTube with its own API key. Playback still uses YouTube\'s official player.</p>':''}<p class="spnote">YouTube playback needs an internet connection. On phones, YouTube may pause when the screen locks unless you have YouTube Premium — a YouTube limitation.</p></div>`);
+    <form id="ytkeyform"><input id="ytkey" aria-label="YouTube API key" placeholder="Optional: YouTube Data API key" value="${h(state.ytApiKey||'')}" autocomplete="off" spellcheck="false"><button class="primary">Save</button></form>
+    <div class="spactions"><p class="spnote">Pasted YouTube links work with or without a key. YouTube playback needs an internet connection; on phones, YouTube may pause when the screen locks unless you have YouTube Premium — a YouTube limitation.</p></div>`);
   $('ytkeyform').onsubmit=e=>{
     e.preventDefault();state.ytApiKey=$('ytkey').value.trim();save();
     ytState={key:'',status:'idle',results:[]};ytCache.clear();syncTracks();
     dialog.close();render();
-    message(state.ytApiKey?'YouTube API key saved — searching YouTube':'YouTube API key cleared');
+    message(state.ytApiKey?'YouTube API key saved — using official search':'YouTube API key cleared — using free keyless search');
   };
   setTimeout(()=>{if(!hasKey)$('ytkey')?.focus({preventScroll:true})},0);
 }
@@ -1315,7 +1325,7 @@ function settings(){
     option('auto',state.auto?'circle-check':'circle-plus','Autoplay similar songs · '+(state.auto?'On':'Off'))+
     option('speed','audio-lines','Playback speed · '+state.speed+'×')+option('timer','timer','Sleep timer')+
     option('equalizer','sliders-horizontal','Equalizer')+option('stats','history','Your listening stats')+
-    option('ytsettings','play','YouTube full songs · '+(ytKeyReady()?'Search ready':'Set up free'))+
+    option('ytsettings','play','YouTube full songs · '+(ytHasUserKey()?'Official API key':ytServer?'Server search':'Free search (no key)'))+
     option('spsettings','headphones','Spotify · '+(state.spAuth&&state.spAuth.access?'Connected':state.spClientId?'Not connected':'Set up'))+
     option('resetprefs','rotate-ccw','Restore hidden songs and tiles')+
     option('install','circle-arrow-down','Install Music')+option('keys','keyboard','Keyboard shortcuts')+
@@ -1445,7 +1455,6 @@ async function act(spec,el){
     case 'share':share(id);break;
     case 'ytadd':{
       if(!id){
-        if(!ytKeyReady()){ytSettings();break}
         search='';go('search');setTimeout(()=>{(mobile()?$('qmobile'):$('query'))?.focus()},60);break;
       }
       const tr=track(id);if(tr&&tr.yt){await saveYTTrack(tr);message('Added to your YouTube library')}break;
@@ -1457,6 +1466,7 @@ async function act(spec,el){
       break;
     }
     case 'ytsettings':ytSettings();break;
+    case 'ytretry':ytState={key:'',status:'idle',results:[]};ytPendingKey='';ytReqToken++;if(route()==='search')paintMain();break;
     case 'ytclear':state.ytApiKey='';save();ytState={key:'',status:'idle',results:[]};ytCache.clear();syncTracks();ytSettings();if(route()==='search')paintMain();message('YouTube API key removed');break;
     case 'ytlink':await playYTLink(id);break;
     case 'ytlinksave':await saveYTLink(id);break;
@@ -1638,7 +1648,7 @@ if(/^https?:$/.test(location.protocol)&&location.hostname!=='music.invalid'&&!lo
   fetch('/api/youtube/status').then(r=>r.ok?r.json():null).then(d=>{
     if(!d||!d.configured)return;
     ytServer=true;
-    if(route()==='search'&&ytState.status==='need_key'){ytState={key:'',status:'idle',results:[]};paintMain()}
+    if(route()==='search'&&!['ok','pending'].includes(ytState.status)){ytState={key:'',status:'idle',results:[]};ytPendingKey='';paintMain()}
   }).catch(()=>{});
 }
 async function boot(){
