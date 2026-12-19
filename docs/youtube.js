@@ -11,14 +11,14 @@ function parseYouTubeDuration(iso){
 // "Artist - Title (Official Video)" -> {artist,title}; otherwise the channel is the artist.
 function youTubeTitleParts(snippet){
   const raw=String((snippet&&snippet.title)||'').replace(/\s+/g,' ').trim();
-  let artist=String((snippet&&(snippet.videoOwnerChannelTitle||snippet.channelTitle))||'YouTube').replace(/\s+-\s+Topic$/i,'').trim()||'YouTube';
+  let artist=String((snippet&&(snippet.videoOwnerChannelTitle||snippet.channelTitle))||'').replace(/\s+-\s+Topic$/i,'').trim()||'Unknown artist';
   let title=raw;
   const dash=raw.match(/^(.{1,60}?)\s+[-–—]\s+(.+)$/);
   if(dash){artist=dash[1].trim();title=dash[2].trim()}
   title=title
     .replace(/\s*[([][^)\]]*(?:official|lyrics?|audio|video|visuali[sz]er|m\/v|hd|4k|remaster(?:ed)?|explicit|clean|full song|color coded|performance)[^)\]]*[)\]]/gi,' ')
     .replace(/\s+/g,' ').trim();
-  return {artist:artist||'YouTube',title:title||raw||'YouTube track'};
+  return {artist:artist||'Unknown artist',title:title||raw||'Untitled track'};
 }
 function youTubeThumb(item){
   const sn=(item&&item.snippet)||{},th=sn.thumbnails||{};
@@ -59,7 +59,7 @@ function normalizeYouTubeSearch(searchJson,videosJson){
       videoId:vid,
       title:parts.title,
       artist:parts.artist,
-      album:'YouTube',
+      album:'Online',
       image:youTubeThumb(item),
       duration:(extra&&extra.duration)||0
     });
@@ -137,11 +137,11 @@ function normalizeKeylessSearch(source,json){
     if(!YT_ID.test(id)||seen.has(id))continue;
     const parts=youTubeTitleParts({title,channelTitle:author});
     seen.add(id);
-    out.push({videoId:id,title:parts.title,artist:parts.artist,album:'YouTube',image:'https://i.ytimg.com/vi/'+id+'/mqdefault.jpg',duration});
+    out.push({videoId:id,title:parts.title,artist:parts.artist,album:'Online',image:'https://i.ytimg.com/vi/'+id+'/mqdefault.jpg',duration});
   }
   return out;
 }
-function keylessUnavailable(){const e=Error('YouTube search is unavailable');e.code='unavailable';return e}
+function keylessUnavailable(){const e=Error('Song search is unavailable');e.code='unavailable';return e}
 async function keylessYouTubeSearch(term,options={}){
   const sources=Array.isArray(options.sources)&&options.sources.length?options.sources:YOUTUBE_KEYLESS_SOURCES;
   const fetchImpl=options.fetch||(typeof fetch==='function'?fetch:null);

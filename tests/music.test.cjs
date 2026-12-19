@@ -151,11 +151,11 @@ test('Keyless YouTube search reads Piped and Invidious results and filters non-s
   ]};
   const pipedList=youtube.normalizeKeylessSearch({kind:'piped',base:'https://mirror.example'},piped);
   assert.equal(pipedList.length,1);
-  assert.deepEqual(pipedList[0],{videoId:'dQw4w9WgXcQ',title:'Never Gonna Give You Up',artist:'Rick Astley',album:'YouTube',image:'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg',duration:213});
+  assert.deepEqual(pipedList[0],{videoId:'dQw4w9WgXcQ',title:'Never Gonna Give You Up',artist:'Rick Astley',album:'Online',image:'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg',duration:213});
   const inv=[{type:'video',videoId:'aaaaaaaaaaa',title:'Adele - Hello (Official Audio)',author:'Adele - Topic',lengthSeconds:295,liveNow:false,isUpcoming:false},{type:'video',videoId:'bbbbbbbbbbb',title:'Live',author:'X',lengthSeconds:0,liveNow:true},{type:'video',videoId:'ccccccccccc',title:'Clip',author:'X',lengthSeconds:20},{type:'channel',author:'Someone'}];
   const invList=youtube.normalizeKeylessSearch({kind:'invidious',base:'https://inv.example'},inv);
   assert.equal(invList.length,1);
-  assert.deepEqual(invList[0],{videoId:'aaaaaaaaaaa',title:'Hello',artist:'Adele',album:'YouTube',image:'https://i.ytimg.com/vi/aaaaaaaaaaa/mqdefault.jpg',duration:295});
+  assert.deepEqual(invList[0],{videoId:'aaaaaaaaaaa',title:'Hello',artist:'Adele',album:'Online',image:'https://i.ytimg.com/vi/aaaaaaaaaaa/mqdefault.jpg',duration:295});
   assert.throws(()=>youtube.normalizeKeylessSearch({kind:'piped',base:'https://x'},{unexpected:true}));
   assert.equal(new URL(youtube.keylessSearchUrl({kind:'piped',base:'https://p.example'},'rick astley')).pathname,'/search');
   assert.equal(new URL(youtube.keylessSearchUrl({kind:'invidious',base:'https://i.example'},'rick astley')).pathname,'/api/v1/search');
@@ -208,7 +208,7 @@ test('YouTube helpers parse durations, titles, links and keep full-length songs'
   ]};
   const list=youtube.normalizeYouTubeSearch(search,videos);
   assert.equal(list.length,1);
-  assert.deepEqual(list[0],{videoId:'aaaaaaaaaaa',title:'Never Gonna Give You Up',artist:'Rick Astley',album:'YouTube',image:'https://i.ytimg.com/vi/aaaaaaaaaaa/mqdefault.jpg',duration:213});
+  assert.deepEqual(list[0],{videoId:'aaaaaaaaaaa',title:'Never Gonna Give You Up',artist:'Rick Astley',album:'Online',image:'https://i.ytimg.com/vi/aaaaaaaaaaa/mqdefault.jpg',duration:213});
   // Without the details lookup no duration filter is applied, but live streams are still skipped.
   const loose=youtube.normalizeYouTubeSearch(search);
   assert.equal(loose.length,5);
@@ -291,7 +291,7 @@ test('YouTube search proxy works without a key, uses the official API when set a
   const base='http://127.0.0.1:'+instance.address().port;
   const json=async r=>{assert.match(r.headers.get('content-type'),/application\/json/);return r.json()};
   const mirrorItem={url:'/watch?v=dQw4w9WgXcQ',type:'stream',title:'Rick Astley - Never Gonna Give You Up (Official Video)',uploaderName:'Rick Astley',duration:213,isShort:false};
-  const expected={videoId:'dQw4w9WgXcQ',title:'Never Gonna Give You Up',artist:'Rick Astley',album:'YouTube',image:'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg',duration:213};
+  const expected={videoId:'dQw4w9WgXcQ',title:'Never Gonna Give You Up',artist:'Rick Astley',album:'Online',image:'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg',duration:213};
   // No API key at all: the server still searches keylessly through the public mirrors.
   let mirrorCalls=0;
   global.fetch=async url=>{
@@ -372,8 +372,24 @@ test('App shell wires the new modules, SDK and strict CSP',()=>{
   assert.ok(html.includes('frame-src https://sdk.scdn.co https://www.youtube.com https://www.youtube-nocookie.com'));
   assert.ok(html.includes('connect-src \'self\' https://api.spotify.com')&&html.includes('https://www.googleapis.com https://www.youtube.com'));
   assert.ok(html.includes('https://api.piped.private.coffee https://pipedapi.ducks.party'));
-  assert.ok(html.includes('media-src \'self\' blob: https://*.scdn.co https://*.spotifycdn.com https://*.itunes.apple.com'));
+  assert.ok(html.includes('media-src \'self\' blob: https://*.scdn.co https://*.spotifycdn.com;'));
   assert.ok(html.includes('name="referrer" content="strict-origin-when-cross-origin"'));
+  // 30-second preview clips are gone: no iTunes preview UI, state or audio URLs remain in the app.
+  const app=source('app.js');
+  for(const gone of ['30-second previews','itsearch','itresults','itSaved','itState','saveITTrack','previewUrl','Find free previews','iTunes 30-second'])assert.ok(!app.includes(gone),gone);
+  assert.ok(!app.includes("o.id==='previews'")&&!app.includes("if(id==='previews')")&&!app.includes("collection('previews')"));
+  // Old saved preview entries are cleaned up on load instead of lingering in the library.
+  assert.ok(app.includes('delete state.previews')&&app.includes('obsoletePreview'));
+  // iTunes is still used to enrich imported local files with metadata and artwork only.
+  assert.ok(app.includes('enhanceLocalTrack')&&app.includes('matchITunesMetadata'));
+  // Hot paths use an id map and debounced search painting instead of repeated linear scans.
+  assert.ok(app.includes('trackMap=new Map')&&app.includes('searchPaintTimer'));
+  // The online search section has no visible heading, and no user-facing copy mentions YouTube.
+  assert.ok(!app.includes('YouTube · Full songs')&&!app.includes('ytbadge')&&!app.includes('<h2>YouTube'));
+  assert.ok(!app.includes("'YouTube'")&&!app.includes('"YouTube"')&&!app.includes('`YouTube'));
+  assert.ok(!/Searching YouTube|Playing from YouTube|Add from YouTube|YouTube library|YouTube link|YouTube API key|YouTube settings|YouTube playback|YouTube player/.test(app));
+  assert.ok(!html.includes('YouTube'));
+  assert.ok(app.includes('<section class="spsearch ytsearch" id="ytsearch" aria-label="Full songs"><div id="ytresults">'));
   // Playback still uses only the official YouTube embedded player; keyless mirrors supply search
   // results only. No stream URLs are ever extracted, proxied or played directly.
   const serverSource=fs.readFileSync(path.join(__dirname,'../server.cjs'),'utf8');

@@ -1,7 +1,8 @@
 // Only Music's packaged assets can be requested from this app's own origin. The only remote
 // origins the app may contact are Spotify's official Web API, accounts, image and Web Playback
-// SDK hosts, Apple's iTunes Search API hosts for 30-second previews and cover art, YouTube's
-// official Data API, image and IFrame Player hosts for free full-song playback, and the public
+// SDK hosts, Apple's iTunes Search API hosts for local-file metadata and cover art (30-second
+// previews are not used), YouTube's official Data API, image and IFrame Player hosts for free
+// full-song playback, and the public
 // Piped/Invidious front-end APIs used only if the user has no YouTube API key, for keyless
 // search results (never for streams: playback always uses YouTube's official embedded player).
 // No ad, analytics, tracker or stream-ripping origins are allowed.

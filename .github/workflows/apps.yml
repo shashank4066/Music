@@ -1,0 +1,132 @@
+name: Build desktop and mobile apps
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'docs/**'
+      - 'android/**'
+      - 'windows/**'
+      - 'linux/**'
+      - 'ios/**'
+      - 'music.ico'
+      - '.github/workflows/apps.yml'
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the Windows app
+        shell: powershell
+        run: ./windows/build.ps1 -Output build/windows
+      - name: Name the portable zip
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          Copy-Item build/windows.zip build/Music-Windows-x64.zip -Force
+          Get-ChildItem build/windows | Select-Object Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Music-Windows-x64
+          path: build/Music-Windows-x64.zip
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" > /dev/null
+      - name: Build the Android APK
+        run: |
+          bash android/build.sh
+          cp build/android/Music.apk build/android/Music-Android.apk
+          ls -l build/android/Music-Android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Music-Android
+          path: build/android/Music-Android.apk
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install GTK and WebKitGTK development packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+      - name: Build the Linux packages
+        run: |
+          bash linux/build.sh
+          ls -l build/linux/Music-Linux-x64.tar.gz build/linux/Music-Linux-amd64.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Music-Linux
+          path: |
+            build/linux/Music-Linux-x64.tar.gz
+            build/linux/Music-Linux-amd64.deb
+          if-no-files-found: error
+
+  publish:
+    needs: [windows, android, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the rolling download release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apps-latest
+          name: Music apps (latest build)
+          body: |
+            Automatically built desktop and mobile apps from the latest main branch.
+
+            - **Windows x64**: Music-Windows-x64.zip — extract and run Music.exe
+            - **Android**: Music-Android.apk — install on Android 8.0+
+            - **Linux x64**: Music-Linux-amd64.deb (Debian/Ubuntu 24.04+) or Music-Linux-x64.tar.gz (extract and run ./Music)
+            - **Web / iOS**: https://shashank4066.github.io/Music/ (Add to Home Screen on iPhone/iPad)
+          files: dist/*
+          fail_on_unmatched_files: true
+      - name: Refresh downloads/ in the repository
+        run: |
+          set -euo pipefail
+          cp dist/Music-Windows-x64.zip downloads/Music-Windows-x64.zip
+          cp dist/Music-Android.apk downloads/Music-Android.apk
+          cp dist/Music-Linux-x64.tar.gz downloads/Music-Linux-x64.tar.gz
+          cp dist/Music-Linux-amd64.deb downloads/Music-Linux-amd64.deb
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add downloads
+          if git diff --cached --quiet; then
+            echo "downloads/ already up to date"
+          else
+            git commit -m "Update app downloads for the latest web app"
+            git push
+          fi

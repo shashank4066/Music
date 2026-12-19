@@ -1,5 +1,6 @@
-// Helpers for the official iTunes Search API: metadata, cover art and the free 30-second
-// preview clips Apple publishes for songs. No full tracks are downloaded or unlocked.
+// Helpers for the official iTunes Search API. Music only uses it to fill in metadata and cover
+// art for imported local files; 30-second preview clips are not shown or played. No full tracks
+// are downloaded or unlocked.
 function itunesArtwork(url,size=300){
   return String(url||'').replace(/\/\d+x\d+(?:bb|sr)?\.(jpg|png)$/i,'/'+size+'x'+size+'bb.$1');
 }
