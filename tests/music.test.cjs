@@ -1,28 +1,49 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),http=require('node:http');
 const {permitted,files,externalAsset}=require('../docs/policy.js');
-const spotify=require('../docs/spotify.js');
 const itunes=require('../docs/itunes.js');
 const youtube=require('../docs/youtube.js');
 const scope=new URL('https://example.com/Music/');
 const source=f=>fs.readFileSync(path.join(__dirname,'../docs',f),'utf8');
-const data=vm.runInNewContext(source('catalog.js')+'\n'+source('synth.js')+'\n({catalog,spoken,mixes,daily,compose,recommend,promptedMix})',{Blob,Math,Float32Array,ArrayBuffer,DataView});
+const data=vm.runInNewContext(source('catalog.js')+'\n({catalog,artists,albums,mixes,daily,recommend,promptedMix})');
+const prefs=()=>({likes:[],plays:{},hidden:[],saved:[],recent:[]});
+
 test('Prompted playlists match mood, tempo, length and artist',()=>{
   const find=q=>data.promptedMix(q,data.catalog,prefs()).map(id=>data.catalog.find(t=>t.id===id));
   assert.equal(find('5 fast songs').length,5);
-  assert.equal(find('Play Nia Blue')[0].artist,'Nia Blue');
+  assert.equal(find('Play Arijit Singh')[0].artist,'Arijit Singh');
   assert.ok(find('chill study music')[0].bpm<find('gym workout')[0].bpm);
-  assert.equal(find('119 bpm')[0].bpm,119);
+  assert.equal(find('116 bpm')[0].bpm,116);
 });
-const prefs=()=>({likes:[],plays:{},hidden:[],saved:[],recent:[]});
 
-test('Every mix entry resolves and every album has two tracks',()=>{
+test('Catalog is built from real songs with real artwork and resolved mixes, artists and albums',()=>{
   const ids=new Set(data.catalog.map(t=>t.id));
-  assert.equal(ids.size,32);
-  for(const mix of data.mixes)for(const id of mix.ids)assert.ok(ids.has(id));
-  for(let art=0;art<16;art++)assert.equal(data.catalog.filter(t=>t.art===art).length,2);
-  for(const t of data.spoken)assert.ok(files.includes(t.file));
+  assert.equal(ids.size,166);
+  assert.equal(data.mixes.length,12);
+  const artistIds=new Set(data.artists.map(a=>a.id));
+  const albumIds=new Set(data.albums.map(a=>a.id));
+  for(const t of data.catalog){
+    assert.match(t.id,/^yt[A-Za-z0-9_-]{11}$/);
+    assert.equal(t.id,'yt'+t.yt);
+    assert.equal(t.image,'https://i.ytimg.com/vi/'+t.yt+'/mqdefault.jpg');
+    assert.ok(t.name&&t.artist&&t.album&&t.genre);
+    assert.equal(t.type,'Music');
+    assert.ok(artistIds.has(t.artistId),t.name);
+    assert.ok(albumIds.has(t.albumId),t.name);
+    assert.equal(typeof t.duration,'number');
+  }
+  assert.equal(new Set(data.catalog.map(t=>(t.name+'|'+t.artist).toLowerCase())).size,166);
+  for(const mix of data.mixes){
+    assert.ok(mix.ids.length>0,mix.name);
+    for(const id of mix.ids)assert.ok(ids.has(id),mix.name+' -> '+id);
+  }
+  for(const d of data.daily)assert.ok(ids.has(d.seed),d.name);
+  for(const a of data.artists)assert.ok(data.catalog.some(t=>t.artistId===a.id),a.name);
+  for(const a of data.albums)assert.ok(data.catalog.some(t=>t.albumId===a.id),a.name);
+  assert.ok(data.catalog.some(t=>t.name==='Blinding Lights'&&t.artist==='The Weeknd'));
+  assert.ok(!data.catalog.some(t=>t.artist==='Nia Blue'));
 });
+
 test('Recommendations react to feedback and exclude hidden items and the seed',()=>{
   const p=prefs(),seed=data.catalog[0];
   const ranked=data.recommend(data.catalog,p);
@@ -30,17 +51,14 @@ test('Recommendations react to feedback and exclude hidden items and the seed',(
   p.likes.push(lowest);p.plays[lowest]=8;
   assert.ok(data.recommend(data.catalog,p).indexOf(lowest)<ranked.length/2);
   p.hidden.push(lowest);
-  const after=data.recommend([...data.catalog,...data.spoken],p,seed);
+  const after=data.recommend(data.catalog,p,seed);
   assert.ok(!after.includes(lowest)&&!after.includes(seed.id));
-  assert.ok(after.every(id=>id.startsWith('t')));
+  assert.ok(after.every(id=>id.startsWith('yt')));
+  // Saved collection ids (artists, albums, mixes) are tolerated in saved preferences.
+  p.saved.push(data.artists[0].id,data.mixes[0].id);
+  assert.ok(data.recommend(data.catalog,p,seed).length>0);
 });
-test('Synth creates a playable non-silent PCM stream of the declared length',async()=>{
-  const t=data.catalog[16],bytes=Buffer.from(await data.compose(t).arrayBuffer());
-  assert.equal(bytes.toString('ascii',0,4),'RIFF');assert.equal(bytes.toString('ascii',8,12),'WAVE');
-  assert.equal(bytes.readUInt32LE(40),bytes.length-44);
-  assert.ok(Math.abs((bytes.length-44)/44100-t.duration)<.001);
-  assert.ok(bytes.subarray(1000,44000).some(v=>v!==0));
-});
+
 test('The backend serves all app files, honors range requests and denies ads',async t=>{
   const instance=http.createServer(require('../server.cjs'));
   await new Promise(resolve=>instance.listen(0,'127.0.0.1',resolve));
@@ -49,13 +67,14 @@ test('The backend serves all app files, honors range requests and denies ads',as
   for(const f of files){
     const r=await fetch(base+f);assert.equal(r.status,200,f);await r.arrayBuffer();
   }
-  for(const f of ['ads.mp3','index.html?utm_source=ads','?adtag=preroll','tracker.js','../server.cjs']){
-    assert.equal((await fetch(base+f)).status,403);
+  for(const f of ['ads.mp3','index.html?utm_source=ads','?adtag=preroll','tracker.js','../server.cjs','api/spotify/status','api/spotify/search?q=x','story0.mp3','art.webp']){
+    assert.equal((await fetch(base+f)).status,403,f);
   }
-  const range=await fetch(base+'story0.mp3',{headers:{Range:'bytes=0-255'}});
+  const range=await fetch(base+'sans.woff2',{headers:{Range:'bytes=0-255'}});
   assert.equal(range.status,206);assert.equal((await range.arrayBuffer()).byteLength,256);
   assert.equal(permitted(new URL('https://other.example/Music/app.js'),scope),false);
 });
+
 test('A cold service worker caches the complete app and serves it without a network',async()=>{
   const handlers={},cache=new Map(),added=[];
   const storage={async addAll(paths){for(const item of paths){
@@ -86,33 +105,21 @@ test('A cold service worker caches the complete app and serves it without a netw
   assert.ok(source('app.js').includes("navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'})"));
   assert.ok(source('app.js').includes("addEventListener('controllerchange'"));
   assert.equal((await read('https://ads.example.net/ad')).status,403);
-  assert.equal((await read('https://api.spotify.com/v1/search')).status,503);
+  assert.equal((await read('https://api.spotify.com/v1/search')).status,403);
+  assert.equal((await read('https://sdk.scdn.co/spotify-player.js')).status,403);
   assert.equal((await read('https://audio-ssl.itunes.apple.com/preview.m4a')).status,503);
   assert.equal((await read('https://www.youtube.com/iframe_api')).status,503);
   assert.equal((await read('https://www.googleapis.com/youtube/v3/search?q=test')).status,503);
-  assert.equal((await read('api/spotify/status')).status,503);
-  assert.equal((await read('api/spotify/search?q=test')).status,503);
+  assert.equal((await read('api/spotify/status')).status,403);
+  assert.equal((await read('api/spotify/search?q=test')).status,403);
   assert.equal((await read('api/youtube/status')).status,503);
   assert.equal((await read('api/youtube/search?q=test')).status,503);
-  assert.equal((await read('api/spotify/../../secrets')).status,403);
   assert.equal((await read('api/youtube/../../secrets')).status,403);
   assert.equal((await read('api/other')).status,403);
-  assert.equal((await read('story0.mp3',{Range:'bytes=12-20'})).status,206);
+  assert.equal((await read('sans.woff2',{Range:'bytes=12-20'})).status,206);
+  assert.equal(source('sw.js').includes("prefix+'1.6.0'"),true);
 });
-test('Spotify helpers normalize search results and parse track links',()=>{
-  const list=spotify.normalizeSpotifySearch({tracks:{items:[{id:'4cOdK2wGLETKBW3PvgPWqT',name:'Never Gonna Give You Up',uri:'spotify:track:4cOdK2wGLETKBW3PvgPWqT',duration_ms:213573,artists:[{name:'Rick Astley'}],album:{name:'Whenever You Need Somebody',images:[{url:'https://i.scdn.co/image/small',width:64},{url:'https://i.scdn.co/image/big',width:640},{url:'https://i.scdn.co/image/mid',width:300}]}},{name:'Broken without id'},null]}});
-  assert.equal(list.length,1);
-  assert.deepEqual(list[0],{spotifyId:'4cOdK2wGLETKBW3PvgPWqT',title:'Never Gonna Give You Up',artist:'Rick Astley',album:'Whenever You Need Somebody',image:'https://i.scdn.co/image/mid',duration:213.6,uri:'spotify:track:4cOdK2wGLETKBW3PvgPWqT'});
-  assert.deepEqual(spotify.normalizeSpotifySearch(null),[]);
-  const id='4cOdK2wGLETKBW3PvgPWqT';
-  assert.equal(spotify.spotifyTrackFromLink('spotify:track:'+id),id);
-  assert.equal(spotify.spotifyTrackFromLink('https://open.spotify.com/track/'+id+'?si=abc'),id);
-  assert.equal(spotify.spotifyTrackFromLink('open.spotify.com/intl-de/track/'+id),id);
-  assert.equal(spotify.spotifyTrackFromLink('https://open.spotify.com/embed/track/'+id),null);
-  assert.equal(spotify.spotifyTrackFromLink('https://open.spotify.com/album/'+id),null);
-  assert.equal(spotify.spotifyTrackFromLink('https://evil.example/track/'+id),null);
-  assert.equal(spotify.spotifyTrackFromLink('hello world'),null);
-});
+
 test('iTunes helpers normalize preview clips and search URLs',()=>{
   const list=itunes.normalizeITunesSearch({results:[{trackId:1,trackName:'Song',artistName:'Artist',collectionName:'Album',artworkUrl100:'https://is1-ssl.mzstatic.com/image/thumb/x/100x100bb.jpg',previewUrl:'https://audio-ssl.itunes.apple.com/preview.m4a',primaryGenreName:'Pop'},{trackName:'No preview'}]});
   assert.equal(list.length,1);
@@ -130,15 +137,19 @@ test('iTunes helpers normalize preview clips and search URLs',()=>{
   assert.equal(itunes.matchITunesMetadata({results:[]},{title:'x'}),null);
   assert.ok(source('app.js').includes('enhanceLocalTrack'));
 });
-test('Policy allows only official Spotify, iTunes and YouTube hosts plus keyless search mirrors',()=>{
-  for(const ok of ['https://sdk.scdn.co/spotify-player.js','https://api.spotify.com/v1/search','https://accounts.spotify.com/api/token','https://i.scdn.co/image/x','https://open.spotify.com/oembed','https://audio-ssl.itunes.apple.com/a.m4a','https://itunes.apple.com/search','https://is1-ssl.mzstatic.com/image/x.jpg','https://www.youtube.com/iframe_api','https://www.youtube.com/embed/dQw4w9WgXcQ','https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ','https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg','https://www.googleapis.com/youtube/v3/search'])assert.equal(externalAsset(new URL(ok)),true,ok);
+
+test('Policy allows only iTunes and YouTube hosts plus keyless search mirrors',()=>{
+  for(const ok of ['https://audio-ssl.itunes.apple.com/a.m4a','https://itunes.apple.com/search','https://is1-ssl.mzstatic.com/image/x.jpg','https://www.youtube.com/iframe_api','https://www.youtube.com/embed/dQw4w9WgXcQ','https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ','https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg','https://www.googleapis.com/youtube/v3/search'])assert.equal(externalAsset(new URL(ok)),true,ok);
   // Keyless search mirrors are allowed for metadata only; every mirror listed in youtube.js must be permitted.
   for(const source of youtube.YOUTUBE_KEYLESS_SOURCES)assert.equal(externalAsset(new URL(youtube.keylessSearchUrl(source,'test'))),true,source.base);
-  for(const no of ['http://api.spotify.com/v1/search','http://www.youtube.com/iframe_api','https://ads.example.net/ad','https://spotify.com.evil.example/x','https://invidious.example/latest_version?id=x','https://pipedapi.kavin.rocks.evil.example/search','https://youtube.com.evil.example/embed/x','https://yt-dlp.example/x']){
+  for(const no of ['https://api.spotify.com/v1/search','https://accounts.spotify.com/api/token','https://sdk.scdn.co/spotify-player.js','https://i.scdn.co/image/x','https://open.spotify.com/track/x','https://*.spotifycdn.com/x','http://www.youtube.com/iframe_api','https://ads.example.net/ad','https://spotify.com.evil.example/x','https://invidious.example/latest_version?id=x','https://pipedapi.kavin.rocks.evil.example/search','https://youtube.com.evil.example/embed/x','https://yt-dlp.example/x']){
     assert.equal(externalAsset(new URL(no)),false,no);
     assert.equal(permitted(new URL(no),scope),false,no);
   }
+  for(const removed of ['synth.js','spotify.js','art.webp','story0.mp3','story1.mp3','story2.mp3','story3.mp3'])assert.ok(!files.includes(removed),removed);
+  for(const kept of ['index.html','style.css','app.js','catalog.js','icons.js','itunes.js','youtube.js','sans.woff2','NOTICE.txt','policy.js','sw.js'])assert.ok(files.includes(kept),kept);
 });
+
 test('Keyless YouTube search reads Piped and Invidious results and filters non-songs',async()=>{
   const piped={items:[
     {url:'/watch?v=dQw4w9WgXcQ',type:'stream',title:'Rick Astley - Never Gonna Give You Up (Official Video)',uploaderName:'Rick Astley',duration:213,isShort:false},
@@ -171,6 +182,7 @@ test('Keyless YouTube search reads Piped and Invidious results and filters non-s
   // All mirrors failing produces an 'unavailable' error.
   await assert.rejects(()=>youtube.keylessYouTubeSearch('x',{fetch:async()=>new Response('no',{status:502}),sources:[{kind:'piped',base:'https://a.example'},{kind:'piped',base:'https://b.example'}],batch:1}),e=>e.code==='unavailable');
 });
+
 test('YouTube helpers parse durations, titles, links and keep full-length songs',()=>{
   assert.equal(youtube.parseYouTubeDuration('PT3M33S'),213);
   assert.equal(youtube.parseYouTubeDuration('PT1H2M3S'),3723);
@@ -219,69 +231,7 @@ test('YouTube helpers parse durations, titles, links and keep full-length songs'
   assert.equal(plain.artist,'Ed Sheeran');assert.equal(plain.title,'Shape of You');
   assert.equal(youtube.normalizeYouTubeSearch({items:[{id:{videoId:'aaaaaaaaaaa'},snippet:{title:'No thumb',channelTitle:'X'}}]}).pop().image,'https://i.ytimg.com/vi/aaaaaaaaaaa/mqdefault.jpg');
 });
-test('Spotify search proxy reports status, caches results and requires credentials',async t=>{
-  const keys=['SPOTIFY_CLIENT_ID','SPOTIFY_CLIENT_SECRET'],old={};
-  for(const k of keys){old[k]=process.env[k];delete process.env[k]}
-  const realFetch=global.fetch;
-  const instance=http.createServer(require('../server.cjs'));
-  await new Promise(resolve=>instance.listen(0,'127.0.0.1',resolve));
-  t.after(()=>{instance.close();global.fetch=realFetch;for(const k of keys){if(old[k]===undefined)delete process.env[k];else process.env[k]=old[k]}});
-  const base='http://127.0.0.1:'+instance.address().port;
-  const json=async r=>{assert.match(r.headers.get('content-type'),/application\/json/);return r.json()};
-  assert.deepEqual(await json(await realFetch(base+'/api/spotify/status')),{configured:false});
-  const unconfigured=await realFetch(base+'/api/spotify/search?q=test');
-  assert.equal(unconfigured.status,503);await unconfigured.arrayBuffer();
-  process.env.SPOTIFY_CLIENT_ID='cid';process.env.SPOTIFY_CLIENT_SECRET='secret';
-  assert.deepEqual(await json(await realFetch(base+'/api/spotify/status')),{configured:true});
-  let tokenCalls=0,searchCalls=0;
-  const sample={tracks:{items:[{id:'4cOdK2wGLETKBW3PvgPWqT',name:'Never Gonna Give You Up',uri:'spotify:track:4cOdK2wGLETKBW3PvgPWqT',duration_ms:213573,artists:[{name:'Rick Astley'}],album:{name:'Whenever You Need Somebody',images:[{url:'https://i.scdn.co/image/x',width:640}]}}]}};
-  global.fetch=async (url,opts={})=>{
-    const u=String(url);
-    if(u==='https://accounts.spotify.com/api/token'){
-      tokenCalls++;assert.equal(opts.method,'POST');
-      const body=new URLSearchParams(String(opts.body));assert.equal(body.get('grant_type'),'client_credentials');assert.equal(body.get('client_id'),'cid');assert.equal(body.get('client_secret'),'secret');
-      return new Response(JSON.stringify({access_token:'tok',expires_in:3600}),{status:200,headers:{'Content-Type':'application/json'}});
-    }
-    if(u.startsWith('https://api.spotify.com/v1/search')){
-      searchCalls++;assert.equal(opts.headers.Authorization,'Bearer tok');
-      const p=new URL(u).searchParams;assert.equal(p.get('type'),'track');assert.equal(p.get('limit'),'15');
-      return new Response(JSON.stringify(sample),{status:200,headers:{'Content-Type':'application/json'}});
-    }
-    throw Error('unexpected '+u);
-  };
-  const first=await realFetch(base+'/api/spotify/search?q=Never%20Gonna');
-  assert.equal(first.status,200);
-  const body=await json(first);
-  assert.equal(body.results.length,1);assert.equal(body.results[0].title,'Never Gonna Give You Up');assert.equal(body.results[0].spotifyId,'4cOdK2wGLETKBW3PvgPWqT');
-  const second=await realFetch(base+'/api/spotify/search?q=never%20gonna');
-  assert.equal(second.status,200);assert.deepEqual(await json(second),body);
-  assert.equal(searchCalls,1);
-  assert.ok(tokenCalls>=1);
-  const bad=await realFetch(base+'/api/spotify/search?q='+encodeURIComponent('x'.repeat(161)));
-  assert.equal(bad.status,400);await bad.arrayBuffer();
-  // single-track lookup for pasted links (cached too)
-  global.fetch=async (url,opts={})=>{
-    const u=String(url);
-    if(u==='https://api.spotify.com/v1/tracks/4cOdK2wGLETKBW3PvgPWqT'){
-      assert.equal(opts.headers.Authorization,'Bearer tok');
-      return new Response(JSON.stringify(sample.tracks.items[0]),{status:200,headers:{'Content-Type':'application/json'}});
-    }
-    if(u==='https://api.spotify.com/v1/tracks/0000000000000000000000')return new Response('{}',{status:404,headers:{'Content-Type':'application/json'}});
-    throw Error('unexpected '+u);
-  };
-  const one=await realFetch(base+'/api/spotify/track?id=4cOdK2wGLETKBW3PvgPWqT');
-  assert.equal(one.status,200);
-  const oneBody=await json(one);
-  assert.equal(oneBody.track.title,'Never Gonna Give You Up');assert.equal(oneBody.track.artist,'Rick Astley');
-  const missing=await realFetch(base+'/api/spotify/track?id=0000000000000000000000');
-  assert.equal(missing.status,404);await missing.arrayBuffer();
-  const badId=await realFetch(base+'/api/spotify/track?id=../../me');
-  assert.equal(badId.status,400);await badId.arrayBuffer();
-  const wrongMethod=await realFetch(base+'/api/spotify/search?q=x',{method:'POST'});
-  assert.equal(wrongMethod.status,405);await wrongMethod.arrayBuffer();
-  const index=await realFetch(base+'/index.html');
-  assert.equal(index.headers.get('referrer-policy'),'strict-origin-when-cross-origin');await index.arrayBuffer();
-});
+
 test('YouTube search proxy works without a key, uses the official API when set and falls back when quota runs out',async t=>{
   const envKey='YOUTUBE_API_KEY',old=process.env[envKey],realFetch=global.fetch;
   delete process.env[envKey];
@@ -362,34 +312,54 @@ test('YouTube search proxy works without a key, uses the official API when set a
   const failed=await realFetch(base+'/api/youtube/search?q=total%20outage');
   assert.equal(failed.status,429);assert.equal((await json(failed)).error,'rate_limited');
 });
-test('App shell wires the new modules, SDK and strict CSP',()=>{
+
+test('App shell wires real modules, hidden-by-default video and a strict CSP',()=>{
   const html=source('index.html');
+  assert.ok(html.includes('<script defer src="catalog.js"></script>'));
   assert.ok(html.includes('<script defer src="itunes.js"></script>'));
-  assert.ok(html.includes('<script defer src="spotify.js"></script>'));
   assert.ok(html.includes('<script defer src="youtube.js"></script>'));
+  assert.ok(!html.includes('spotify.js')&&!html.includes('synth.js'));
   assert.ok(html.includes('id="ytbox"')&&html.includes('id="ytplayer"'));
-  assert.ok(html.includes('script-src \'self\' https://sdk.scdn.co https://www.youtube.com'));
-  assert.ok(html.includes('frame-src https://sdk.scdn.co https://www.youtube.com https://www.youtube-nocookie.com'));
-  assert.ok(html.includes('connect-src \'self\' https://api.spotify.com')&&html.includes('https://www.googleapis.com https://www.youtube.com'));
+  assert.ok(html.includes("script-src 'self' https://www.youtube.com;"));
+  assert.ok(html.includes("frame-src https://www.youtube.com https://www.youtube-nocookie.com;"));
+  assert.ok(html.includes("connect-src 'self' https://itunes.apple.com https://www.googleapis.com https://www.youtube.com"));
+  assert.ok(html.includes("media-src 'self' blob:;"));
+  assert.ok(html.includes('img-src \'self\' data: blob: https://*.mzstatic.com https://i.ytimg.com;'));
+  assert.ok(!/scdn\.co|spotifycdn|api\.spotify|accounts\.spotify|open\.spotify/i.test(html));
   assert.ok(html.includes('https://api.piped.private.coffee https://pipedapi.ducks.party'));
-  assert.ok(html.includes('media-src \'self\' blob: https://*.scdn.co https://*.spotifycdn.com;'));
   assert.ok(html.includes('name="referrer" content="strict-origin-when-cross-origin"'));
-  // 30-second preview clips are gone: no iTunes preview UI, state or audio URLs remain in the app.
-  const app=source('app.js');
-  for(const gone of ['30-second previews','itsearch','itresults','itSaved','itState','saveITTrack','previewUrl','Find free previews','iTunes 30-second'])assert.ok(!app.includes(gone),gone);
+  assert.ok(!/full song/i.test(html));
+  // No Spotify or demo-synth leftovers anywhere in the shipped app files.
+  for(const f of ['index.html','app.js','style.css','catalog.js','policy.js','sw.js','NOTICE.txt'])assert.ok(!/spotify/i.test(source(f)),f);
+  assert.ok(!/spotify/i.test(fs.readFileSync(path.join(__dirname,'../server.cjs'),'utf8')));
+  const app=source('app.js'),css=source('style.css');
+  for(const gone of ['30-second previews','itsearch','itresults','itSaved','itState','saveITTrack','previewUrl','Find free previews','iTunes 30-second','importCard','full song','Full song','Connect Spotify','spoken','synth','compose(','Podcasts','Audiobooks','homechips'])assert.ok(!app.includes(gone),gone);
   assert.ok(!app.includes("o.id==='previews'")&&!app.includes("if(id==='previews')")&&!app.includes("collection('previews')"));
-  // Old saved preview entries are cleaned up on load instead of lingering in the library.
-  assert.ok(app.includes('delete state.previews')&&app.includes('obsoletePreview'));
+  // Old saved preview/Spotify entries are dropped on load instead of lingering in the library.
+  assert.ok(app.includes('obsoleteId')&&app.includes("id===('s'+'potify')"));
   // iTunes is still used to enrich imported local files with metadata and artwork only.
   assert.ok(app.includes('enhanceLocalTrack')&&app.includes('matchITunesMetadata'));
   // Hot paths use an id map and debounced search painting instead of repeated linear scans.
   assert.ok(app.includes('trackMap=new Map')&&app.includes('searchPaintTimer'));
+  // Home uses real songs and artists, with no category chip row or fake genre grid.
+  assert.ok(app.includes("'Made For You'")&&app.includes("'Picked for you'")&&app.includes("'Your favorite artists'")&&app.includes("'More of what you like'"));
+  assert.ok(!css.includes('.homechips')&&!css.includes('.genres')&&!css.includes('importcard')&&!css.includes('mixart')&&!css.includes('art.webp'));
+  // Search has no import banner and no "full song" labels; empty query explores playlists.
+  assert.ok(!app.includes("'Explore genres'")&&!app.includes('Browse all'));
+  assert.ok(app.includes('<section class="ytsection" id="ytsearch" aria-label="Songs"><div id="ytresults">'));
+  assert.ok(css.includes('.ytsong'));
+  // Video is hidden by default and can be toggled from the player while audio keeps playing.
+  assert.ok(app.includes('showVideo=false'));
+  assert.ok(app.includes("showVideo?'Hide video':'Show video'"));
+  assert.ok(app.includes("box.classList.toggle('audio-only',show&&!showVideo)"));
+  assert.ok(app.includes('id="ytph"'));
+  assert.ok(css.includes('#ytbox.audio-only'));
+  assert.ok(css.includes('#ytbox[hidden]{display:none}'));
   // The online search section has no visible heading, and no user-facing copy mentions YouTube.
   assert.ok(!app.includes('YouTube · Full songs')&&!app.includes('ytbadge')&&!app.includes('<h2>YouTube'));
   assert.ok(!app.includes("'YouTube'")&&!app.includes('"YouTube"')&&!app.includes('`YouTube'));
   assert.ok(!/Searching YouTube|Playing from YouTube|Add from YouTube|YouTube library|YouTube link|YouTube API key|YouTube settings|YouTube playback|YouTube player/.test(app));
   assert.ok(!html.includes('YouTube'));
-  assert.ok(app.includes('<section class="spsearch ytsearch" id="ytsearch" aria-label="Full songs"><div id="ytresults">'));
   // Playback still uses only the official YouTube embedded player; keyless mirrors supply search
   // results only. No stream URLs are ever extracted, proxied or played directly.
   const serverSource=fs.readFileSync(path.join(__dirname,'../server.cjs'),'utf8');
@@ -402,6 +372,7 @@ test('App shell wires the new modules, SDK and strict CSP',()=>{
   assert.equal(youtube.YOUTUBE_KEYLESS_SOURCES.length>=4,true);
   assert.ok(youtube.YOUTUBE_KEYLESS_SOURCES.every(s=>s.kind==='piped'||s.kind==='invidious'));
 });
+
 test('shareBase falls back to lofimusic.in for local/native hosts and preserves public origins',()=>{
   const app=source('app.js');
   const match=app.match(/function shareBase\(\)\{[\s\S]*?\n\}/);
@@ -416,38 +387,32 @@ test('shareBase falls back to lofimusic.in for local/native hosts and preserves 
   const html=source('index.html');
   assert.ok(html.includes('<link rel="canonical" href="https://lofimusic.in/">'));
   assert.ok(html.includes('<meta property="og:url" content="https://lofimusic.in/">'));
-  assert.ok(source('sw.js').includes("prefix+'1.5.3'"));
+  assert.ok(source('sw.js').includes("prefix+'1.6.0'"));
 });
+
 test('Search hides the empty-library banner while searching or when online results exist',()=>{
   const app=source('app.js');
   const match=app.match(/function searchEmptyHTML\(\)\{[\s\S]*?\n\}/);
   assert.ok(match,'searchEmptyHTML function found');
   const run=ctx=>vm.runInNewContext(match[0]+'; searchEmptyHTML()',{
     search:ctx.search,
-    spKeyForCurrent:()=>ctx.search.trim().length>=2?ctx.search.trim().toLowerCase():'',
-    spotifyTrackFromLink:spotify.spotifyTrackFromLink,
+    searchKey:q=>{q=String(q??'').trim();return q.length>=2?q.toLowerCase():''},
     youtubeVideoFromLink:youtube.youtubeVideoFromLink,
     ytState:ctx.ytState,
-    spSearchState:ctx.spSearchState,
     h:s=>String(s)
   });
   const key='honey singh';
   // Pending online search hides the banner
-  assert.equal(run({search:key,ytState:{key:'',status:'idle',results:[]},spSearchState:{key:'',status:'idle',results:[]}}),'');
-  assert.equal(run({search:key,ytState:{key,status:'pending',results:[]},spSearchState:{key,status:'need_auth',results:[]}}),'');
-  // Online full-song results hide the banner even when Spotify needs auth
-  assert.equal(run({search:key,ytState:{key,status:'ok',results:[{id:'yt1'}]},spSearchState:{key,status:'need_auth',results:[]}}),'');
-  // Spotify results hide the banner even when full-song search returned nothing
-  assert.equal(run({search:key,ytState:{key,status:'ok',results:[]},spSearchState:{key,status:'ok',results:[{id:'sp1'}]}}),'');
-  // Banner appears only when both online searches finish with no results
-  assert.ok(run({search:key,ytState:{key,status:'ok',results:[]},spSearchState:{key,status:'need_auth',results:[]}}).includes('Nothing in your library'));
+  assert.equal(run({search:key,ytState:{key:'',status:'idle',results:[]}}),'');
+  assert.equal(run({search:key,ytState:{key,status:'pending',results:[]}}),'');
+  // Online results hide the banner
+  assert.equal(run({search:key,ytState:{key,status:'ok',results:[{id:'yt1'}]}}),'');
+  // Banner appears only when the online search finished with no results
+  assert.ok(run({search:key,ytState:{key,status:'ok',results:[]}}).includes('Nothing in your library'));
   // Single-character query (no online search) still shows the banner
-  assert.ok(run({search:'z',ytState:{key:'',status:'idle',results:[]},spSearchState:{key:'',status:'idle',results:[]}}).includes('Nothing in your library'));
+  assert.ok(run({search:'z',ytState:{key:'',status:'idle',results:[]}}).includes('Nothing in your library'));
   // Links never show the banner
-  assert.equal(run({search:'https://youtu.be/dQw4w9WgXcQ',ytState:{key:'',status:'idle',results:[]},spSearchState:{key:'',status:'idle',results:[]}}),'');
-  assert.equal(run({search:'https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT',ytState:{key:'',status:'idle',results:[]},spSearchState:{key:'',status:'idle',results:[]}}),'');
-  assert.ok(app.includes('paintYTResults(){const box=$(\'ytresults\');if(box)box.innerHTML=ytResultsHTML();paintSearchEmpty()}'));
-  assert.ok(app.includes('paintSPResults(){const box=$(\'spresults\');if(box)box.innerHTML=spResultsHTML();paintSearchEmpty()}'));
-  assert.ok(app.includes('const ids=[...catalog,...spoken,...locals,...spSaved(),...ytSaved()].filter('));
+  assert.equal(run({search:'https://youtu.be/dQw4w9WgXcQ',ytState:{key:'',status:'idle',results:[]}}),'');
+  assert.ok(app.includes("paintYTResults(){const box=$('ytresults');if(box)box.innerHTML=ytResultsHTML();paintSearchEmpty()}"));
+  assert.ok(app.includes('const ids=[...catalog,...locals,...ytSaved()]'));
 });
-

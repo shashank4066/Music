@@ -31,7 +31,7 @@ cp -r "$root/docs/." "$portable/docs/"
 cat > "$portable/README.txt" <<'EOF'
 Music for Linux (x64)
 =====================
-Full songs play free through YouTube's official embedded player (no API key needed for search);
+Real songs play through the official embedded player (no API key needed for search);
 imported local audio files and personal mixes are also supported.
 
 Run:
@@ -61,7 +61,7 @@ cat > "$deb/usr/share/applications/music.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=Music
-Comment=Play full songs free through YouTube's official player and your own files
+Comment=Play real songs through the official embedded player and your own files
 Exec=/usr/bin/music
 Icon=music
 Terminal=false
@@ -79,10 +79,10 @@ Installed-Size: $installed
 Depends: libgtk-3-0, $deb_dep
 Maintainer: shashank4066 <https://github.com/shashank4066>
 Homepage: https://github.com/shashank4066/Music
-Description: Music - full songs via YouTube's official player, local files and mixes
- A desktop music player using the same web app as the hosted version: free full-length
- songs through YouTube's official embedded player with keyless search, plus local audio
- imports, personal mixes and optional Spotify.
+Description: Music - real songs via the official embedded player, local files and mixes
+ A desktop music player using the same web app as the hosted version: real songs
+ played through the official embedded player with keyless search, plus local audio
+ imports and personal mixes.
 EOF
 dpkg-deb --build --root-owner-group "$deb" "$out/Music-Linux-amd64.deb"
 echo "Built $out/Music-Linux-x64.tar.gz and $out/Music-Linux-amd64.deb"

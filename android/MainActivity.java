@@ -57,7 +57,7 @@ public final class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 Uri uri = req.getUrl();
                 if (isLocal(uri)) return false;
-                // Links that leave the app (YouTube, Spotify and so on) open in the browser.
+                // Links that leave the app (YouTube and so on) open in the browser.
                 if ("https".equals(uri.getScheme())) openExternal(uri);
                 return true;
             }
@@ -73,8 +73,8 @@ public final class MainActivity extends Activity {
                         return new WebResourceResponse(mime, (mime.startsWith("text") || mime.contains("json")) ? "UTF-8" : null, getAssets().open(path.substring(1)));
                     } catch (IOException e) { return blocked(); }
                 }
-                // Everything else goes straight to the network: YouTube's official player and
-                // its media, artwork, the public search mirrors and optional Spotify. Cleartext
+                // Everything else goes straight to the network: the official embedded player,
+                // cover art and the public search mirrors. Cleartext
                 // HTTP is disabled in the manifest and the page's CSP limits what it may request.
                 return null;
             }

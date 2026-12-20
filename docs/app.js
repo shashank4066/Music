@@ -14,41 +14,41 @@ const qty=n=>n+' song'+(n===1?'':'s');
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 let saved={};
 try{saved=JSON.parse(localStorage.getItem('music-v1'))||{}}catch{}
-const state=Object.assign({
-  name:'Music Fan',likes:[],saved:['p0','p1','p4','p3','p6','p2','r6','r13','r0','a7','a9'],
+const defaults={
+  name:'Music Fan',likes:[],saved:['p0','p1','p2','p3','p4','p5','r0','r1','r2','a0','a1'],
   custom:[],recent:[],plays:{},hidden:[],omitted:[],searches:[],pins:['liked'],
-  shuffle:false,repeat:0,auto:true,volume:.7,speed:1,marks:{},id:'t17',queue:[],past:[],source:'p0',position:0,
-  spotify:[],youtube:[],ytApiKey:'',spClientId:'',spAuth:null
-},saved);
-if(!Array.isArray(state.spotify))state.spotify=[];
-if(!Array.isArray(state.youtube))state.youtube=[];
-// 30-second iTunes previews were removed: drop any old preview entries from saved state.
-delete state.previews;
-const obsoletePreview=id=>id==='previews'||/^it\d+$/.test(String(id));
-const hadPreviewState=Array.isArray(saved.previews)||['pins','saved','likes','recent','omitted','hidden','queue','past'].some(k=>Array.isArray(saved[k])&&saved[k].some(obsoletePreview))||(Array.isArray(saved.custom)&&saved.custom.some(p=>Array.isArray(p.ids)&&p.ids.some(obsoletePreview)));
-for(const k of ['pins','saved','likes','recent','omitted','hidden','queue','past'])if(Array.isArray(state[k]))state[k]=state[k].filter(id=>!obsoletePreview(id));
-if(Array.isArray(state.custom))for(const p of state.custom)if(Array.isArray(p.ids))p.ids=p.ids.filter(id=>!obsoletePreview(id));
+  shuffle:false,repeat:0,auto:true,volume:.7,speed:1,marks:{},id:catalog[0].id,queue:[],past:[],source:'p0',position:0,
+  youtube:[],ytApiKey:''
+};
+const state={...defaults};
+for(const k of Object.keys(defaults)){
+  const v=saved[k];
+  if(v===undefined)continue;
+  if(Array.isArray(defaults[k])){if(Array.isArray(v))state[k]=v}
+  else if(defaults[k]&&typeof defaults[k]==='object'){if(v&&typeof v==='object'&&!Array.isArray(v))state[k]=v}
+  else if(typeof v===typeof defaults[k])state[k]=v;
+}
+// Old demo entries and removed integrations are cleaned out of saved arrays on load.
+const obsoleteId=id=>id==='previews'||/^it\d+$/.test(String(id))||id===('s'+'potify')||/^sp[A-Za-z0-9]{10,}$/.test(String(id));
+const hadObsolete=Object.keys(saved).some(k=>!(k in defaults))||['pins','saved','likes','recent','omitted','hidden','queue','past'].some(k=>Array.isArray(state[k])&&state[k].some(obsoleteId))||(Array.isArray(state.custom)&&state.custom.some(p=>Array.isArray(p.ids)&&p.ids.some(obsoleteId)));
+for(const k of ['pins','saved','likes','recent','omitted','hidden','queue','past'])if(Array.isArray(state[k]))state[k]=state[k].filter(id=>!obsoleteId(id));
+if(Array.isArray(state.custom))for(const p of state.custom)if(Array.isArray(p.ids))p.ids=p.ids.filter(id=>!obsoleteId(id));
 if(typeof state.ytApiKey!=='string')state.ytApiKey='';
-if(!state.spAuth||typeof state.spAuth!=='object')state.spAuth=null;
 const save=()=>{try{localStorage.setItem('music-v1',JSON.stringify(state))}catch{}};
-if(hadPreviewState)save();
-let toastTimer,installPrompt,timer,deadline=0,search='',category='All',libKind='',libQuery='',libSort='Recents',libOpen=false;
-let panel='',full=false,sort='Custom order',filter='',activeList=[],trackUrl,recorded=false;
+if(hadObsolete)save();
+let toastTimer,installPrompt,timer,deadline=0,search='',libKind='',libQuery='',libSort='Recents',libOpen=false;
+let panel='',full=false,sort='Custom order',filter='',activeList=[],trackUrl,recorded=false,showVideo=false;
 const mobile=()=>matchMedia('(max-width: 760px)').matches;
 let db,locals=[],tracks=[];
-const spSaved=()=>Array.isArray(state.spotify)?state.spotify:[];
-const spErr=(code,text)=>{const e=Error(text||code);e.code=code;return e};
-let spSearchState={key:'',status:'idle',results:[]},spCache=new Map(),spDebounce=0,spReqToken=0,spPendingKey='',spServer=false;
-let spPlayer=null,spSdkPromise=null,spDeviceId='',spReady=false,spActive=false,spLoadedFor='',spPaused=true,spPos=0,spAt=0,spDuration=0,spAdvancing=false,spRefreshing=null,spActivated=false;
+const ytErr=(code,text)=>{const e=Error(text||code);e.code=code;return e};
 const ytSaved=()=>Array.isArray(state.youtube)?state.youtube:[];
 let ytState={key:'',status:'idle',results:[]},ytCache=new Map(),ytDebounce=0,ytReqToken=0,ytPendingKey='',ytServer=false,ytExtra=[];
 let ytPlayer=null,ytApiPromise=null,ytPlayerPromise=null,ytReady=false,ytActive=false,ytLoadedFor='',ytPaused=true,ytPos=0,ytAt=0,ytDuration=0,ytAdvancing=false,ytWantPlay=false;
 let trackMap=new Map();
 function syncTracks(){
-  // Keep the currently playing stream track (YouTube/Spotify) resolvable even after its
-  // search results change or it is removed from the saved list mid-playback.
-  const active=tracks.find(t=>t.id===state.id&&(t.yt||t.sp));
-  const next=[...catalog,...spoken,...locals,...spSaved(),...ytSaved(),...ytExtra,...(ytState.status==='ok'?ytState.results:[]),...(spSearchState.status==='ok'?spSearchState.results:[])];
+  // Keep the currently playing track resolvable even after its search results change.
+  const active=tracks.find(t=>t.id===state.id&&t.yt);
+  const next=[...ytSaved(),...ytExtra,...locals,...ytState.results,...catalog];
   if(active&&!next.some(t=>t.id===active.id))next.push(active);
   tracks=next;
   trackMap=new Map(next.map(t=>[t.id,t]));
@@ -61,53 +61,41 @@ const isSong=id=>!!track(id);
 const clean=ids=>ids.filter(isSong);
 const route=()=>location.hash.slice(1)||'home';
 const recs=(anchor,off=0)=>recommend(tracks,state,anchor,off);
-// Playback engine: local/catalog songs use the <audio> element, Spotify songs use the Web Playback
-// SDK, and YouTube songs use the official YouTube IFrame Player embedded in the page.
-function isPaused(){return spActive?spPaused:ytActive?ytPaused:audio.paused}
-function spTime(){
-  if(!spActive)return 0;
-  if(spPaused)return spPos;
-  const end=spDuration||now().duration||Infinity;
-  return Math.min(end,spPos+Math.max(0,Date.now()-spAt)/1000);
-}
-function mediaTime(){return spActive?spTime():ytActive?ytTime():audio.currentTime}
-function mediaDuration(){return spActive?(spDuration||now().duration||0):ytActive?(ytDuration||now().duration||0):audio.duration}
+// Playback engine: catalog and online songs use the official YouTube IFrame Player embedded in
+// the page, while local files play from the <audio> element.
+function isPaused(){return ytActive?ytPaused:audio.paused}
+function mediaTime(){return ytActive?ytTime():audio.currentTime}
+function mediaDuration(){return ytActive?(ytDuration||now().duration||0):audio.duration}
 function message(text){
   clearTimeout(toastTimer);$('toasts').textContent=text;$('toasts').classList.add('visible');
   toastTimer=setTimeout(()=>$('toasts').classList.remove('visible'),2600);
 }
 function collection(id){
   if(!id)return null;
-  const custom=state.custom.find(x=>x.id===id);if(custom)return {...custom,art:track(custom.ids[0])?.art??-2,kind:'Playlist',editable:true};
+  const custom=state.custom.find(x=>x.id===id);if(custom)return {...custom,image:track(custom.ids[0])?.image||'',kind:'Playlist',editable:true};
   const mix=mixes.find(x=>x.id===id);if(mix)return mix;
   const dailyMix=daily.find(x=>x.id===id);
   if(dailyMix){
-    const seed=catalog[dailyMix.art*2], picks=recs(seed,dailyMix.art);
-    return {...dailyMix,ids:[...(!state.hidden.includes(seed.id)?[seed.id]:[]),...picks].slice(0,14)};
+    const seedTrack=track(dailyMix.seed)||catalog[0],picks=recs(seedTrack,dailyMix.offset||0);
+    const ids=[...(!state.hidden.includes(seedTrack.id)?[seedTrack.id]:[]),...picks].slice(0,14);
+    return {...dailyMix,image:track(ids[0])?.image||dailyMix.image||'',ids};
   }
-  if(id==='liked')return {id,name:'Liked Songs',art:-1,ids:clean(state.likes),kind:'Playlist'};
-  if(id==='spotify')return {id,name:'Spotify',art:-3,ids:spSaved().map(t=>t.id),kind:'Playlist'};
-  if(id==='youtube')return {id,name:'Saved songs',art:-3,ids:ytSaved().map(t=>t.id),kind:'Playlist'};
-  if(id==='files')return {id,name:'Local Files',art:-2,ids:locals.map(t=>t.id),kind:'Folder'};
-  if(id==='history')return {id,name:'Recently played',art:8,ids:clean(state.recent),kind:'History'};
-  if(id==='discover')return {id,name:'Discover Weekly',art:9,ids:recommend(tracks,state,null,9,7).slice(0,18),kind:'Playlist'};
-  if(id==='radio')return {id,name:now().name+' Radio',art:now().art,ids:recs(now()).slice(0,18),kind:'Radio'};
-  if(id==='show'||id==='book'){
-    const t=spoken[id==='show'?0:2];
-    return {id,name:t.album,artist:t.artist,kind:id==='show'?'Podcast':'Audiobook',art:t.art,ids:spoken.filter(x=>x.type===t.type).map(x=>x.id)};
-  }
-  const index=Number(id.slice(1)),a=albums[index];
-  if(a&&['r','a'].includes(id[0])){
-    const artist=id[0]==='r';return {id,art:a.art,name:artist?a.artist:a.name,kind:artist?'Artist':'Album',artist:a.artist,ids:catalog.filter(t=>t.art===a.art).map(t=>t.id)};
-  }
-  if(id[0]==='g'&&genres[index])return {id,name:genres[index],art:catalog.find(t=>t.genre===genres[index]).art,kind:'Genre',ids:tracks.filter(t=>t.genre===genres[index]).map(t=>t.id)};
+  if(id==='liked'){const ids=clean(state.likes);return {id,name:'Liked Songs',image:track(ids[0])?.image||'',ids,kind:'Playlist'};}
+  if(id==='youtube'){const ids=ytSaved().map(t=>t.id);return {id,name:'Saved songs',image:track(ids[0])?.image||'',ids,kind:'Playlist'};}
+  if(id==='files'){const ids=locals.map(t=>t.id);return {id,name:'Local Files',image:track(ids[0])?.image||'',ids,kind:'Folder'};}
+  if(id==='history'){const ids=clean(state.recent);return {id,name:'Recently played',image:track(ids[0])?.image||'',ids,kind:'History'};}
+  if(id==='discover'){const ids=recommend(tracks,state,null,9,7).slice(0,18);return {id,name:'Discover Weekly',image:track(ids[0])?.image||'',ids,kind:'Playlist'};}
+  if(id==='radio'){const cur=now(),ids=recs(cur).slice(0,18);return {id,name:cur.name+' Radio',image:cur.image||'',ids,kind:'Radio'};}
+  const artist=artists.find(a=>a.id===id);
+  if(artist)return {...artist,kind:'Artist',ids:catalog.filter(t=>t.artistId===id).map(t=>t.id)};
+  const album=albums.find(a=>a.id===id);
+  if(album)return {...album,ids:catalog.filter(t=>t.albumId===id).map(t=>t.id)};
   return null;
 }
 function item(id){return track(id)||collection(id)}
 function describe(o){
   if(o.id==='liked')return 'Playlist • '+qty(o.ids.length);
-  if(o.id==='spotify')return qty(o.ids.length)+' saved';
-  if(o.id==='youtube')return qty(o.ids.length)+' saved · full songs';
+  if(o.id==='youtube')return qty(o.ids.length)+' saved';
   if(o.id==='files')return o.ids.length+' files';
   if(o.kind==='Artist')return 'Artist';
   if(o.kind==='Album')return 'Album • '+o.artist;
@@ -115,10 +103,10 @@ function describe(o){
   return o.artist||o.kind;
 }
 function art(o,extra=''){
+  if(!o)return '';
   if(o.image)return `<span class="art photo ${o.kind==='Artist'?'round':''} ${extra}"><img src="${h(o.image)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"></span>`;
-  const n=o.art, mix=o.stripe, icon=n===-1?svg('heart',32,true):n<0?svg('music-2',32):'';
-  const style=n>=0?`--x:${n%4*100/3}%;--y:${Math.floor(n/4)*100/3}%;`:'';
-  return `<span class="art ${n===-1?'purple':n<0?'emptyart':''} ${o.kind==='Artist'?'round':''} ${mix?'mixart':''} ${extra}" style="${style}${mix?'--stripe:'+mix:''}">${icon}${mix?logo+'<b>'+h(o.name)+'</b>':''}</span>`;
+  const icon=o.id==='liked'?svg('heart',32,true):svg('music-2',32);
+  return `<span class="art ${o.id==='liked'?'purple':'emptyart'} ${o.kind==='Artist'?'round':''} ${extra}">${icon}</span>`;
 }
 function heart(id){
   const yes=state.likes.includes(id);
@@ -133,8 +121,8 @@ function tile(o){
 }
 function card(o){
   if(!o)return '';
-  const caption=o.stripe?values(o.ids.map(id=>track(id)?.artist)).slice(0,3).join(', ')+ ' and more':o.id==='discover'?'Fresh picks based on your taste':o.kind==='Playlist'?values(o.ids.map(id=>track(id)?.artist)).slice(0,3).join(', '):o.kind==='Artist'?'Artist':o.artist||o.kind;
-  return `<article class="card"><button class="cardlink" data-do="open:${o.id}">${art(o)}${o.stripe?'':'<b>'+h(o.name)+'</b>'}<span class="caption">${h(caption)}</span></button>${playBtn(o.id,'hoverplay')}${btn('context:'+o.id,'ellipsis','Options for '+o.name,'cardmore',18)}</article>`;
+  const caption=o.id==='discover'?'Fresh picks based on your taste':o.kind==='Playlist'?values(o.ids.map(id=>track(id)?.artist)).slice(0,3).join(', '):o.kind==='Artist'?'Artist':o.artist||o.kind;
+  return `<article class="card"><button class="cardlink" data-do="open:${o.id}">${art(o)}<b>${h(o.name)}</b><span class="caption">${h(caption)}</span></button>${playBtn(o.id,'hoverplay')}${btn('context:'+o.id,'ellipsis','Options for '+o.name,'cardmore',18)}</article>`;
 }
 let sections={};
 function shelf(name,ids,key,all=false){
@@ -149,7 +137,7 @@ function row(id,i,mode=''){
   return `<div class="song ${active?'active':''} ${mode}" data-song="${id}">
     <button class="songtitle" data-do="${action}"><span class="num">${active&&!isPaused()?svg('audio-lines',16):i+1}</span>${art(t)}<span class="lines"><b>${h(t.name)}</b><small>${h(t.artist)}</small></span></button>
     ${queue?btn('up:'+i,'arrow-up','Move up','',16)+btn('down:'+i,'arrow-down','Move down','',16)+btn('unqueue:'+i,'x','Remove from queue','',17):
-      `<button class="albumname" data-do="open:${t.local?'files':t.file?t.type==='Podcasts'?'show':'book':t.sp?'spotify':t.yt?'youtube':'a'+t.art}">${h(t.album)}</button>${heart(id)}<span class="duration">${fmt(t.duration)}</span>${btn('context:'+id,'ellipsis','Options for '+t.name,'',19)}`}
+      `<button class="albumname" data-do="open:${t.local?'files':t.albumId||'youtube'}">${h(t.album)}</button>${heart(id)}<span class="duration">${fmt(t.duration)}</span>${btn('context:'+id,'ellipsis','Options for '+t.name,'',19)}`}
   </div>`;
 }
 function rows(ids){
@@ -159,7 +147,7 @@ function rows(ids){
 function top(){
   $('top').innerHTML=`<div class="brand"><button data-do="home">${logo}Music</button>${btn('back','chevron-left','Go back','',24)}${btn('forward','chevron-right','Go forward','',24)}</div>
     <div class="find">${btn('home','house','Home','homebtn',25,route()==='home')}<label class="searchbox">${svg('search',25)}<input id="query" value="${h(search)}" autocomplete="off" placeholder="What do you want to play?" aria-label="Search music">${btn('browse','panels-top-left','Browse','',23)}</label></div>
-    <div class="profile"><button class="install" data-do="install">${svg('circle-arrow-down',17)}Install App</button>${btn('new','bell','What’s new','',19)}${btn('open:history','history','Listening history','',20)}${avatar()}</div>`;
+    <div class="profile"><button class="install" data-do="install">${svg('circle-arrow-down',17)}Install App</button>${btn('open:history','history','Listening history','',20)}${avatar()}</div>`;
   $('mobile').innerHTML=[['home','house','Home'],['browse','search','Search'],['open:library','library-big','Your Library'],['create','plus','Create']].map(([a,icon,name],i)=>{
     const active=['home','search','library'][i]===route();
     return `<button class="${active?'white':''}" data-do="${a}">${svg(icon,24,i===0&&active)}${name}</button>`;
@@ -167,7 +155,7 @@ function top(){
 }
 function avatar(){return `<button class="avatar" aria-label="Profile and settings" data-do="settings">${h(state.name[0].toUpperCase())}</button>`}
 function library(){
-  const ids=values([...state.pins,...state.custom.map(c=>c.id),...state.saved,'liked','spotify','youtube','files']);
+  const ids=values([...state.pins,...state.custom.map(c=>c.id),...state.saved,'liked','youtube','files']);
   let list=ids.map(collection).filter(Boolean).filter(x=>(!libKind||x.kind+'s'===libKind)&&x.name.toLowerCase().includes(libQuery.toLowerCase()));
   if(libSort==='Recents'&&state.recent.length){
     const rank=o=>{const pin=state.pins.indexOf(o.id);if(pin>=0)return pin-1000;
@@ -184,40 +172,35 @@ function library(){
   if(route()==='library')$('main').innerHTML='<div class="libpage">'+content.replace('id="libquery"','id="libquery2"')+'</div>';
 }
 function home(){
-  const spokenOnly=['Podcasts','Audiobooks'].includes(category);
-  const base=['liked','p0','p1','p2','p3','p4','p5','p6','p7','p8','p9','p10'];
-  const pins=values([...state.custom.map(x=>x.id),...state.recent.filter(id=>track(id)?.type==='Music').slice(0,2),...(spSaved().length?['spotify']:[]),...(ytSaved().length?['youtube']:[]),...base]).filter(id=>!state.omitted.includes(id)).slice(0,8);
-  return `<div class="homechips">${avatar()}${['All','Music','Podcasts','Audiobooks'].map(k=>chip('category:'+k,k,k===category)).join('')}</div>`+
-   (spokenOnly?
-   shelf(category==='Podcasts'?'Podcasts':'Audiobooks',[category==='Podcasts'?'show':'book'],'spoken')+'<h2>'+(category==='Podcasts'?'Episodes':'Chapters')+'</h2>'+rows(tracks.filter(t=>t.type===category).map(t=>t.id)):
-   `<div class="quick">${pins.map(id=>tile(item(id))).join('')}</div>`+
+  const base=['liked','p0','p1','p2','p3','p4','p5','p6','p7','p8','p9','p10','p11'];
+  const pins=values([...state.custom.map(x=>x.id),...state.recent.filter(id=>track(id)?.type==='Music').slice(0,2),...(ytSaved().length?['youtube']:[]),...base]).filter(id=>!state.omitted.includes(id)&&item(id)).slice(0,8);
+  return `<div class="quick">${pins.map(id=>tile(item(id))).join('')}</div>`+
    shelf(state.name==='Music Fan'?'Made For You':'Made For '+state.name,daily.map(x=>x.id),'daily')+
    shelf('Picked for you',uniquePicks(),'picks')+
    (state.recent.length?shelf('Recently played',clean(state.recent).filter(id=>!state.omitted.includes(id)),'recents'):'')+
-   shelf('Your favorite artists',albums.map(a=>'r'+a.art),'artists')+
-   shelf('More of what you like',['discover','p8','p6','p9','p10','p1','p11','p4'],'more')+
-   (category==='All'?shelf('Podcasts and audiobooks',['show','book'],'spoken'):''));
+   shelf('Your favorite artists',artists.slice(0,20).map(a=>a.id),'artists')+
+   shelf('More of what you like',['discover','p8','p6','p9','p10','p1','p11','p4'],'more');
 }
 function uniquePicks(){
   const ids=recs(),seen=new Set(),picks=[];
   for(const id of ids){
-    const key=track(id).local?id:track(id).art;
+    const t=track(id),key=t.local?id:(t.artistId||t.artist||t.id);
     if(!seen.has(key)){picks.push(id);seen.add(key)}
   }
   return picks.slice(0,12);
 }
-function importCard(){
-  return `<div class="importcard"><div class="lines"><b>Play full songs free — search the web or use your files</b><small>Search above for whole songs, or import MP3, M4A, WAV, FLAC and OGG files that stay on this device. Artwork and metadata for local files are filled in from the iTunes Search API.</small></div><button class="primary" data-do="import">Import audio files</button></div>`;
+function searchKey(value){
+  const q=String(value??'').trim();
+  return q.length>=2?q.toLowerCase():'';
 }
 function searchEmptyHTML(){
-  const q=search.trim(),key=spKeyForCurrent();
-  if(!q||spotifyTrackFromLink(q)||youtubeVideoFromLink(q))return '';
+  const q=search.trim(),key=searchKey(q);
+  if(!q||youtubeVideoFromLink(q))return '';
   const yt=key&&ytState.key===key?ytState:null;
-  const sp=key&&spSearchState.key===key?spSearchState:null;
-  const hasOnline=!!((yt&&yt.status==='ok'&&yt.results.length)||(sp&&sp.status==='ok'&&sp.results.length));
-  const pending=!!key&&((!yt||yt.status==='pending')||(!sp||sp.status==='pending'));
+  const hasOnline=!!(yt&&yt.status==='ok'&&yt.results.length);
+  const pending=!!key&&(!yt||yt.status==='pending');
   if(hasOnline||pending)return '';
-  return '<div class="empty"><h2>Nothing in your library for “'+h(search)+'”</h2>Search above for full songs, import your own audio files, or paste a video link.</div>';
+  return '<div class="empty"><h2>Nothing in your library for “'+h(search)+'”</h2>Search above for songs, import your own audio files, or paste a video link.</div>';
 }
 function paintSearchEmpty(){
   const box=$('searchempty');
@@ -226,103 +209,14 @@ function paintSearchEmpty(){
 function results(){
   const q=search.trim().toLowerCase();
   const field=`<div class="mobilequery"><h1>Search</h1><input aria-label="Search" id="qmobile" type="search" value="${h(search)}" placeholder="What do you want to play?"></div>`;
-  if(!q)return field+importCard()+`<h2>Browse all</h2><div class="genres">${genres.map((g,i)=>{
-    const a=albums.find(a=>a.genre===g);
-    return `<button data-do="open:g${i}" style="background:${a.color}">${h(g)}${art(a)}</button>`;
-  }).join('')}</div>`+shelf('Explore playlists',mixes.map(x=>x.id),'explore',true);
-  const group=values([...mixes,...daily,...state.custom,...albums,...albums.map(a=>collection('r'+a.art)),collection('show'),collection('book')].filter(o=>o.name.toLowerCase().includes(q)).map(o=>o.id));
-  const ids=[...catalog,...spoken,...locals,...spSaved(),...ytSaved()].filter(t=>[t.name,t.artist,t.album,t.genre,t.type].join(' ').toLowerCase().includes(q)).map(t=>t.id);
-  const spLink=!!spotifyTrackFromLink(search.trim()),ytLink=!spLink&&!!youtubeVideoFromLink(search.trim());
+  if(!q)return field+shelf('Explore playlists',mixes.map(x=>x.id),'explore',true);
+  const group=values([...mixes,...daily,...state.custom,...albums,...artists].filter(o=>(o.name+' '+(o.artist||'')).toLowerCase().includes(q)).map(o=>o.id));
+  const ids=[...catalog,...locals,...ytSaved()].filter(t=>[t.name,t.artist,t.album,t.genre,t.type].join(' ').toLowerCase().includes(q)).map(t=>t.id);
   const localEmpty=!ids.length&&!group.length;
-  // Full-song results have no visible heading on purpose: they blend straight into the search page.
-  const youtube=spLink?'':`<section class="spsearch ytsearch" id="ytsearch" aria-label="Full songs"><div id="ytresults">${ytResultsHTML()}</div></section>`;
-  const spotify=ytLink?'':`<section class="spsearch" id="spsearch"><div class="heading"><h2>Spotify</h2><span class="spstatus">${spSaved().length?'Library · '+spSaved().length+' saved':''}</span></div><div id="spresults">${spResultsHTML()}</div></section>`;
-  return field+(ids.length?'<h2>Songs and episodes</h2>'+rows(ids):'')+shelf('Artists, albums and playlists',group,'matches',true)+(localEmpty?`<div id="searchempty" data-empty="1">${searchEmptyHTML()}</div>`:'')+youtube+importCard()+spotify;
+  const youtube=`<section class="ytsection" id="ytsearch" aria-label="Songs"><div id="ytresults">${ytResultsHTML()}</div></section>`;
+  return field+(ids.length?'<h2>Songs</h2>'+rows(ids):'')+shelf('Artists, albums and playlists',group,'matches',true)+(localEmpty?`<div id="searchempty" data-empty="1">${searchEmptyHTML()}</div>`:'')+youtube;
 }
-// ---- Spotify search (official Web API) ----
-const spSearchKey=q=>q.toLowerCase().trim();
-function spKeyForCurrent(){const q=search.trim();return q.length>=2?spSearchKey(q):''}
-function spTrack(r){
-  if(!r||!r.spotifyId)return null;
-  return {id:'sp'+r.spotifyId,sp:r.spotifyId,uri:r.uri||('spotify:track:'+r.spotifyId),name:r.title||'Spotify track',artist:r.artist||'Spotify',album:r.album||'Spotify',genre:'Spotify',art:-3,image:r.image||'',duration:+r.duration||0,type:'Music'};
-}
-function spRow(t,i){
-  const active=state.id===t.id,saved=spSaved().some(x=>x.id===t.id);
-  return `<div class="song spsong ${active?'active':''}" data-song="${t.id}">
-    <button class="songtitle" data-do="sprow:${t.id}"><span class="num">${active&&!isPaused()?svg('audio-lines',16):i+1}</span>${art(t)}<span class="lines"><b>${h(t.name)}</b><small>${h(t.artist)}${t.duration?' · '+fmt(t.duration):''}</small></span></button>
-    <span class="spbadge">Spotify</span>
-    ${btn('spadd:'+t.id,saved?'circle-check':'circle-plus',saved?'Saved in your library':'Add to your library','spaddbtn '+(saved?'green':''),19)}
-    ${btn('enqueue:'+t.id,'list-end','Add to queue','',19)}
-    ${btn('context:'+t.id,'ellipsis','Options for '+t.name,'',19)}
-  </div>`;
-}
-function spLinkHTML(trackId){
-  const t=spTrack({spotifyId:trackId,title:'Spotify track',artist:'Spotify',uri:'spotify:track:'+trackId});
-  return `<div class="splinkcard">${art(t)}<div class="lines"><b>Spotify track link</b><small>Import this track's details from Spotify</small></div>${btn('spurl:'+trackId,'plus','Import from Spotify','spimport',22)}</div>`;
-}
-function spResultsHTML(){
-  const key=spKeyForCurrent();if(!key)return '';
-  const linkId=spotifyTrackFromLink(search.trim());
-  if(linkId)return spLinkHTML(linkId);
-  const st=spSearchState.key===key?spSearchState:null;
-  if(!st||st.status==='pending')return `<p class="sphint spload">${svg('audio-lines',18)} Searching Spotify…</p>`;
-  if(st.status==='need_auth')return `<div class="sphint"><p>Connect Spotify to search millions of songs in real time and play them with the Spotify Web Playback SDK (Premium required for in-app playback).</p>${option((state.spClientId?'spconnect':'spsettings'),'play',state.spClientId?'Connect Spotify':'Set up Spotify')}<p class="spnote">Or paste a Spotify track link in the search box.</p></div>`;
-  if(st.status==='rate_limit')return `<div class="sphint"><p>Spotify is rate-limiting requests right now. Wait a moment and type again.</p></div>`;
-  if(st.status==='error')return `<div class="sphint"><p>Spotify search failed. Check your connection or reconnect your Spotify account.</p>${option('spsettings','settings','Spotify settings')}</div>`;
-  if(!st.results.length)return `<p class="sphint">No Spotify tracks for “${h(search.trim())}”.</p>`;
-  return `<div class="songlist">${st.results.map((t,i)=>spRow(t,i)).join('')}</div>`;
-}
-function paintSPResults(){const box=$('spresults');if(box)box.innerHTML=spResultsHTML();paintSearchEmpty()}
-function setSPSearch(key,status,list){
-  spSearchState={key,status,results:(list||[]).map(spTrack).filter(Boolean)};
-  syncTracks();paintSPResults();
-}
-function syncSPSearch(){
-  if(route()!=='search'){clearTimeout(spDebounce);return}
-  const q=search.trim(),key=spKeyForCurrent();
-  if(!key||spotifyTrackFromLink(q)||youtubeVideoFromLink(q)){clearTimeout(spDebounce);spReqToken++;spPendingKey='';return}
-  if(spSearchState.key===key&&['ok','need_auth','error','rate_limit'].includes(spSearchState.status))return;
-  if(spPendingKey===key)return;
-  clearTimeout(spDebounce);
-  if(spCache.has(key)){setSPSearch(key,'ok',spCache.get(key));return}
-  spPendingKey=key;spSearchState={key,status:'pending',results:[]};syncTracks();
-  spDebounce=setTimeout(()=>runSPSearch(q,key),380);
-}
-async function runSPSearch(q,key){
-  if(spPendingKey===key)spPendingKey='';
-  const token=++spReqToken;
-  try{
-    const list=await spSearchAPI(q);
-    if(token!==spReqToken)return;
-    spCache.set(key,list);if(spCache.size>60)spCache.delete(spCache.keys().next().value);
-    if(spKeyForCurrent()!==key||route()!=='search')return;
-    setSPSearch(key,'ok',list);
-  }catch(err){
-    if(token!==spReqToken||spKeyForCurrent()!==key||route()!=='search')return;
-    setSPSearch(key,err&&err.code==='need_auth'?'need_auth':err&&err.code==='rate_limit'?'rate_limit':'error',[]);
-  }
-}
-async function spSearchAPI(q){
-  // 1) Self-hosted server proxy using client credentials (search works before signing in).
-  // Only tried when /api/spotify/status reported credentials; static hosting skips it.
-  if(spServer){
-    let r=null;
-    try{r=await fetch('/api/spotify/search?q='+encodeURIComponent(q))}
-    catch{throw spErr('network','Could not reach Spotify')}
-    if(r.ok){const d=await r.json().catch(()=>({}));return Array.isArray(d.results)?d.results:[]}
-    if(r.status===429)throw spErr('rate_limit');
-    if(r.status===503){spServer=false}
-    else throw spErr('error');
-    // 503 means the server lost its credentials: fall through to the user's token.
-  }
-  // 2) Direct Web API call with the signed-in user's token.
-  if(!state.spAuth||!state.spAuth.access)throw spErr('need_auth');
-  let data;
-  try{data=await spApi('/search?'+new URLSearchParams({q,type:'track',limit:'15'}))}
-  catch(err){if(err&&err.code==='auth')throw spErr('need_auth');throw err}
-  return ((data&&data.tracks&&data.tracks.items)||[]).map(normalizeSpotifyTrack).filter(Boolean);
-}
-// ---- Free full-length playback: local files (enhanced with iTunes metadata/artwork) ----
+// ---- Song playback: local files (enhanced with iTunes metadata/artwork) ----
 async function enhanceLocalTrack(t){
   if(!t||t.image)return false;
   const artistKnown=t.artist&&!['Local artist','Unknown artist'].includes(t.artist);
@@ -343,33 +237,33 @@ async function enhanceLocalTrack(t){
   }catch{return false}
   finally{clearTimeout(timer)}
 }
-// ---- YouTube full songs: official Data API v3 search + official IFrame Player playback ----
+// ---- Online songs: official Data API v3 search + official IFrame Player playback ----
 function ytTrack(r){
   if(!r||!r.videoId)return null;
-  return {id:'yt'+r.videoId,yt:r.videoId,name:r.title||'Untitled track',artist:r.artist||'Unknown artist',album:r.album||'Online',genre:'Online',art:-3,image:r.image||('https://i.ytimg.com/vi/'+r.videoId+'/mqdefault.jpg'),duration:+r.duration||0,type:'Music'};
+  return {id:'yt'+r.videoId,yt:r.videoId,name:r.title||'Untitled track',artist:r.artist||'Unknown artist',album:r.album||'Online',genre:'Online',image:r.image||('https://i.ytimg.com/vi/'+r.videoId+'/mqdefault.jpg'),duration:+r.duration||0,type:'Music'};
 }
 function ytRow(t,i){
   const active=state.id===t.id,saved=ytSaved().some(x=>x.id===t.id);
   return `<div class="song ytsong ${active?'active':''}" data-song="${t.id}">
-    <button class="songtitle" data-do="ytrow:${t.id}"><span class="num">${active&&!isPaused()?svg('audio-lines',16):i+1}</span>${art(t)}<span class="lines"><b>${h(t.name)}</b><small>${h(t.artist)}${t.duration?' · '+fmt(t.duration):''} · full song</small></span></button>
-    ${btn('ytadd:'+t.id,saved?'circle-check':'circle-plus',saved?'Saved in your library':'Add to your library','spaddbtn '+(saved?'green':''),19)}
+    <button class="songtitle" data-do="ytrow:${t.id}"><span class="num">${active&&!isPaused()?svg('audio-lines',16):i+1}</span>${art(t)}<span class="lines"><b>${h(t.name)}</b><small>${h(t.artist)}${t.duration?' · '+fmt(t.duration):''}</small></span></button>
+    ${btn('ytadd:'+t.id,saved?'circle-check':'circle-plus',saved?'Saved in your library':'Add to your library','addbtn '+(saved?'green':''),19)}
     ${btn('enqueue:'+t.id,'list-end','Add to queue','',19)}
     ${btn('context:'+t.id,'ellipsis','Options for '+t.name,'',19)}
   </div>`;
 }
 function ytResultsHTML(){
-  const key=spKeyForCurrent();if(!key)return '';
+  const key=searchKey(search);if(!key)return '';
   const trimmed=search.trim(),linkId=youtubeVideoFromLink(trimmed);
   if(linkId){
     const t=ytTrack({videoId:linkId,title:'Video link',artist:'Online'}),saved=ytSaved().some(x=>x.id===t.id);
-    return `<div class="splinkcard">${art(t)}<div class="lines"><b>Video link</b><small>Play this video in full</small></div>${btn('ytlink:'+linkId,'play','Play full song','spimport',22)}${btn('ytlinksave:'+linkId,saved?'circle-check':'circle-plus',saved?'Saved in your library':'Add to your library','spimport '+(saved?'green':''),22)}</div>`;
+    return `<div class="linkcard">${art(t)}<div class="lines"><b>Video link</b><small>Play this video as a song</small></div>${btn('ytlink:'+linkId,'play','Play song','importbtn',22)}${btn('ytlinksave:'+linkId,saved?'circle-check':'circle-plus',saved?'Saved in your library':'Add to your library','importbtn '+(saved?'green':''),22)}</div>`;
   }
   const st=ytState.key===key?ytState:null;
-  if(!st||st.status==='pending')return `<p class="sphint spload">${svg('audio-lines',18)} Searching for full songs…</p>`;
-  if(st.status==='bad_key')return `<div class="sphint"><p>The search API key saved in Settings was rejected. Fix the key there, or remove it to use the free keyless search.</p>${option('ytsettings','settings','Search settings')}</div>`;
-  if(st.status==='rate_limit')return `<div class="sphint"><p>The free daily search limit is used up for now. Paste a video link to play a song, or try searching again tomorrow.</p></div>`;
-  if(st.status==='error')return `<div class="sphint"><p>Song search is temporarily unavailable — the free public search mirrors did not respond. Paste a video link to play a song, or try again in a moment.</p>${option('ytretry','refresh-cw','Try again')}${option('ytsettings','settings','Search settings')}</div>`;
-  if(!st.results.length)return `<p class="sphint">No full songs found for “${h(trimmed)}”.</p>`;
+  if(!st||st.status==='pending')return `<p class="hint loading">${svg('audio-lines',18)} Searching for songs…</p>`;
+  if(st.status==='bad_key')return `<div class="hint"><p>The search API key saved in Settings was rejected. Fix the key there, or remove it to use the free keyless search.</p>${option('ytsettings','settings','Search settings')}</div>`;
+  if(st.status==='rate_limit')return `<div class="hint"><p>The free daily search limit is used up for now. Paste a video link to play a song, or try searching again tomorrow.</p></div>`;
+  if(st.status==='error')return `<div class="hint"><p>Song search is temporarily unavailable — the free public search mirrors did not respond. Paste a video link to play a song, or try again in a moment.</p>${option('ytretry','refresh-cw','Try again')}${option('ytsettings','settings','Search settings')}</div>`;
+  if(!st.results.length)return `<p class="hint">No songs found for “${h(trimmed)}”.</p>`;
   return `<div class="songlist">${st.results.map((t,i)=>ytRow(t,i)).join('')}</div>`;
 }
 function paintYTResults(){const box=$('ytresults');if(box)box.innerHTML=ytResultsHTML();paintSearchEmpty()}
@@ -380,8 +274,8 @@ function setYTSearch(key,status,list){
 const ytHasUserKey=()=>!!(state.ytApiKey||'').trim();
 function syncYTSearch(){
   if(route()!=='search'){clearTimeout(ytDebounce);return}
-  const q=search.trim(),key=spKeyForCurrent();
-  if(!key||spotifyTrackFromLink(q)||youtubeVideoFromLink(q)){clearTimeout(ytDebounce);ytReqToken++;ytPendingKey='';return}
+  const q=search.trim(),key=searchKey(q);
+  if(!key||youtubeVideoFromLink(q)){clearTimeout(ytDebounce);ytReqToken++;ytPendingKey='';return}
   if(ytState.key===key&&['ok','bad_key','error','rate_limit'].includes(ytState.status))return;
   if(ytPendingKey===key)return;
   clearTimeout(ytDebounce);
@@ -396,23 +290,23 @@ async function runYTSearch(q,key){
     const list=await ytSearchAPI(q);
     if(token!==ytReqToken)return;
     ytCache.set(key,list);if(ytCache.size>40)ytCache.delete(ytCache.keys().next().value);
-    if(spKeyForCurrent()!==key||route()!=='search')return;
+    if(searchKey(search)!==key||route()!=='search')return;
     setYTSearch(key,'ok',list);
   }catch(err){
-    if(token!==ytReqToken||spKeyForCurrent()!==key||route()!=='search')return;
+    if(token!==ytReqToken||searchKey(search)!==key||route()!=='search')return;
     const code=err&&err.code;
     setYTSearch(key,code==='bad_key'?'bad_key':code==='rate_limit'?'rate_limit':'error',[]);
   }
 }
 async function ytOfficialSearch(q,key){
   let r;
-  try{r=await fetch(youtubeSearchUrl(q,key,15))}catch{throw spErr('network','Could not reach the search service')}
+  try{r=await fetch(youtubeSearchUrl(q,key,15))}catch{throw ytErr('network','Could not reach the search service')}
   const data=await r.json().catch(()=>({}));
   if(!r.ok){
     const reason=String((data&&data.error&&data.error.errors&&data.error.errors[0]&&data.error.errors[0].reason)||'');
-    if(/quota|rateLimit|dailyLimit/i.test(reason)||r.status===429)throw spErr('rate_limit');
-    if(reason||r.status===400||r.status===403)throw spErr('bad_key');
-    throw spErr('error');
+    if(/quota|rateLimit|dailyLimit/i.test(reason)||r.status===429)throw ytErr('rate_limit');
+    if(reason||r.status===400||r.status===403)throw ytErr('bad_key');
+    throw ytErr('error');
   }
   const items=Array.isArray(data.items)?data.items:[],ids=items.map(x=>x&&x.id&&x.id.videoId).filter(Boolean).slice(0,15);
   let videos;
@@ -431,8 +325,8 @@ async function ytSearchAPI(q){
     let r=null;
     try{r=await fetch('/api/youtube/search?q='+encodeURIComponent(q))}catch{}
     if(r&&r.ok){const d=await r.json().catch(()=>({}));if(Array.isArray(d.results))return d.results}
-    if(r&&r.status===429)firstErr=spErr('rate_limit');
-    if(r&&r.status===503){ytServer=false;firstErr=firstErr||spErr('error')}
+    if(r&&r.status===429)firstErr=ytErr('rate_limit');
+    if(r&&r.status===503){ytServer=false;firstErr=firstErr||ytErr('error')}
   }
   // 2) The user's own free official YouTube Data API v3 key, when saved in Settings.
   const key=(state.ytApiKey||'').trim();
@@ -446,13 +340,13 @@ async function ytSearchAPI(q){
   }
   // 3) Keyless search through public Piped/Invidious mirrors (no API key needed).
   try{return await keylessYouTubeSearch(q)}
-  catch{throw firstErr||spErr('unavailable','Song search is unavailable')}
+  catch{throw firstErr||ytErr('unavailable','Song search is unavailable')}
 }
 async function saveYTTrack(t){
   if(!t||!t.yt)return;
   const list=ytSaved();
   if(!list.some(x=>x.id===t.id)){
-    list.unshift({id:t.id,yt:t.yt,name:t.name,artist:t.artist,album:'Online',genre:'Online',art:-3,image:t.image||'',duration:t.duration||0,type:'Music'});
+    list.unshift({id:t.id,yt:t.yt,name:t.name,artist:t.artist,album:'Online',genre:'Online',image:t.image||'',duration:t.duration||0,type:'Music'});
     state.youtube=list;ytExtra=ytExtra.filter(x=>x.id!==t.id);syncTracks();save();
   }
   library();paintMain();paintYTResults();
@@ -514,17 +408,17 @@ async function saveYTLink(videoId){
 }
 function ytSettings(){
   const hasKey=ytHasUserKey();
-  modal('Online search & playback',`<p>Full songs play for free through the official embedded player, with its ads kept intact. <b>Searching needs no API key:</b> Music looks up matching songs through public search mirrors and plays them in the official player. No streams are extracted, proxied or downloaded.</p>
-    <div class="spactions">${hasKey?`<p class="spconnected">${svg('circle-check',18)} Official search is ready</p>${option('ytclear','x','Remove API key')}`:`<p class="spnote">Using free keyless search. Public mirrors are run by volunteers, so search can occasionally be slow or unavailable — pasting a video link always works${ytServer?', and this server searches for you':''}.</p>`}${ytServer&&hasKey?'<p class="spnote">This server can also search for you. Playback still uses the official embedded player.</p>':''}</div>
+  modal('Online search & playback',`<p>Songs play through the official embedded player, with its ads kept intact. <b>Searching needs no API key:</b> Music looks up matching songs through public search mirrors and plays them in the official player. No streams are extracted, proxied or downloaded.</p>
+    <div class="dialogactions">${hasKey?`<p class="connected">${svg('circle-check',18)} Official search is ready</p>${option('ytclear','x','Remove API key')}`:`<p class="note">Using free keyless search. Public mirrors are run by volunteers, so search can occasionally be slow or unavailable — pasting a video link always works${ytServer?', and this server searches for you':''}.</p>`}${ytServer&&hasKey?'<p class="note">This server can also search for you. Playback still uses the official embedded player.</p>':''}</div>
     <p><b>Optional:</b> add your own free search API key for faster official search (about 100 searches per day on the free quota). It is stored only in this browser and is never required.</p>
-    <div class="spsteps">
+    <div class="steps">
       <p><b>1.</b> Open <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">Google Cloud Console → Data API v3</a> and click <b>Enable</b>. No billing is needed.</p>
       <p><b>2.</b> Go to <b>Credentials → Create credentials → API key</b> and copy the key.</p>
       <p><b>3.</b> Recommended: restrict the key to HTTP referrers <code>${h(location.origin)}/*</code> and to the Data API v3.</p>
       <p><b>4.</b> Paste the key here and save.</p>
     </div>
     <form id="ytkeyform"><input id="ytkey" aria-label="Search API key" placeholder="Optional: search API key" value="${h(state.ytApiKey||'')}" autocomplete="off" spellcheck="false"><button class="primary">Save</button></form>
-    <div class="spactions"><p class="spnote">Pasted video links work with or without a key. Online playback needs an internet connection; on phones, playback may pause when the screen locks.</p></div>`);
+    <div class="dialogactions"><p class="note">Pasted video links work with or without a key. Online playback needs an internet connection; on phones, playback may pause when the screen locks.</p></div>`);
   $('ytkeyform').onsubmit=e=>{
     e.preventDefault();state.ytApiKey=$('ytkey').value.trim();save();
     ytState={key:'',status:'idle',results:[]};ytCache.clear();syncTracks();
@@ -533,320 +427,70 @@ function ytSettings(){
   };
   setTimeout(()=>{if(!hasKey)$('ytkey')?.focus({preventScroll:true})},0);
 }
-// ---- Spotify OAuth (PKCE), tokens and Web Playback SDK ----
-const SP_SCOPES='streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state';
-function spRedirectUri(){return location.origin+location.pathname}
-function spRand(bytes){
-  const a=new Uint8Array(bytes);crypto.getRandomValues(a);
-  let s='';for(const b of a)s+=String.fromCharCode(b);
-  return btoa(s).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
-}
-async function spChallenge(verifier){
-  const data=new TextEncoder().encode(verifier),hash=await crypto.subtle.digest('SHA-256',data);
-  let s='';for(const b of new Uint8Array(hash))s+=String.fromCharCode(b);
-  return btoa(s).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
-}
-async function spLogin(){
-  const clientId=(state.spClientId||'').trim();
-  if(!clientId){message('Add your Spotify Client ID first');spSettings();return}
-  if(!/^https?:$/.test(location.protocol)){message('Spotify sign-in needs the app served over http(s)');return}
-  try{
-    const verifier=spRand(64),stateVal=spRand(16),redirect=spRedirectUri();
-    const challenge=await spChallenge(verifier);
-    sessionStorage.setItem('music-sp-pkce',JSON.stringify({verifier,state:stateVal,redirect}));
-    const params=new URLSearchParams({client_id:clientId,response_type:'code',redirect_uri:redirect,code_challenge_method:'S256',code_challenge:challenge,state:stateVal,scope:SP_SCOPES,show_dialog:'false'});
-    location.href='https://accounts.spotify.com/authorize?'+params;
-  }catch{message('Could not start Spotify sign-in')}
-}
-async function finishSpotifyLogin(){
-  const params=new URLSearchParams(location.search);
-  if(!params.has('code')&&!params.has('error'))return;
-  const clean=()=>{try{history.replaceState(null,'',location.pathname+location.hash)}catch{}};
-  let pending=null;try{pending=JSON.parse(sessionStorage.getItem('music-sp-pkce')||'null')}catch{}
-  sessionStorage.removeItem('music-sp-pkce');
-  if(params.has('error')){clean();message(params.get('error')==='access_denied'?'Spotify connection cancelled':'Spotify sign-in failed');return}
-  if(!pending||params.get('state')!==pending.state){clean();message('Spotify sign-in could not be verified');return}
-  try{
-    const body=new URLSearchParams({grant_type:'authorization_code',code:params.get('code'),redirect_uri:pending.redirect,client_id:(state.spClientId||'').trim(),code_verifier:pending.verifier});
-    const r=await fetch('https://accounts.spotify.com/api/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});
-    const d=await r.json().catch(()=>({}));
-    if(!r.ok||!d.access_token)throw Error(d.error_description||d.error||'token exchange failed');
-    state.spAuth={access:d.access_token,refresh:d.refresh_token||(state.spAuth&&state.spAuth.refresh)||'',expiresAt:Date.now()+(d.expires_in||3600)*1000,scope:d.scope||SP_SCOPES};
-    save();clean();message('Spotify connected');spCache.clear();spSearchState={key:'',status:'idle',results:[]};
-  }catch{clean();message('Spotify sign-in failed. Check the Client ID and Redirect URI.')}
-}
-async function spToken(force){
-  const auth=state.spAuth;
-  if(!auth||!auth.access)throw spErr('auth');
-  if(!force&&auth.expiresAt&&Date.now()<auth.expiresAt-60000)return auth.access;
-  if(!auth.refresh)throw spErr('auth');
-  if(spRefreshing)return spRefreshing;
-  spRefreshing=(async()=>{
-    const body=new URLSearchParams({grant_type:'refresh_token',refresh_token:auth.refresh,client_id:(state.spClientId||'').trim()});
-    let r,d={};
-    try{r=await fetch('https://accounts.spotify.com/api/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});d=await r.json().catch(()=>({}))}
-    catch{throw spErr('network','Could not reach Spotify')}
-    if(!r.ok||!d.access_token){state.spAuth=null;save();throw spErr('auth',d.error_description||'Spotify session expired')}
-    state.spAuth={...auth,access:d.access_token,refresh:d.refresh_token||auth.refresh,expiresAt:Date.now()+(d.expires_in||3600)*1000};
-    save();return state.spAuth.access;
-  })().finally(()=>{spRefreshing=null});
-  return spRefreshing;
-}
-async function spApi(path,{method='GET',body,retry=true}={}){
-  const call=async token=>fetch('https://api.spotify.com/v1'+path,{method,headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
-  let token=await spToken(),r;
-  try{r=await call(token)}catch{throw spErr('network','Could not reach Spotify')}
-  if(r.status===401&&retry){token=await spToken(true);try{r=await call(token)}catch{throw spErr('network','Could not reach Spotify')}}
-  if(r.status===204||r.status===202)return null;
-  const data=await r.json().catch(()=>null);
-  if(!r.ok){
-    const msg=(data&&data.error&&data.error.message)||'';
-    throw spErr(r.status===401?'auth':r.status===403?'forbidden':r.status===429?'rate_limit':r.status===404?'notfound':'error',msg);
-  }
-  return data;
-}
-let spSdkLoading=null,spPlayerPromise=null;
-function spLoadSdk(){
-  if(window.Spotify&&window.Spotify.Player)return Promise.resolve(window.Spotify);
-  if(spSdkLoading)return spSdkLoading;
-  spSdkLoading=new Promise((resolve,reject)=>{
-    const timer=setTimeout(()=>{spSdkLoading=null;reject(spErr('sdk_timeout','Spotify SDK did not load'))},15000);
-    window.onSpotifyWebPlaybackSDKReady=()=>{clearTimeout(timer);resolve(window.Spotify)};
-    const s=document.createElement('script');s.src='https://sdk.scdn.co/spotify-player.js';s.async=true;
-    s.onerror=()=>{clearTimeout(timer);spSdkLoading=null;reject(spErr('sdk','Spotify SDK is unavailable'))};
-    document.head.appendChild(s);
-  });
-  return spSdkLoading;
-}
-function spResetPlayer(){
-  try{if(spPlayer&&spPlayer.disconnect)spPlayer.disconnect()}catch{}
-  spPlayer=null;spPlayerPromise=null;spDeviceId='';spReady=false;spActivated=false;
-}
-async function spEnsurePlayer(){
-  if(spPlayer&&spDeviceId&&spReady)return spPlayer;
-  if(spPlayerPromise)return spPlayerPromise;
-  await spToken(); // fail fast with an auth error before loading the SDK
-  const Spotify=await spLoadSdk();
-  if(spPlayer&&spDeviceId&&spReady)return spPlayer;
-  const promise=new Promise((resolve,reject)=>{
-    let settled=false;
-    const done=(fn,v)=>{if(settled)return;settled=true;fn(v)};
-    const player=new Spotify.Player({
-      name:'Music Web Player',
-      volume:Math.max(0,Math.min(1,state.volume)),
-      getOAuthToken:cb=>{spToken().then(t=>cb(t)).catch(()=>cb(''))}
-    });
-    spPlayer=player;
-    player.addListener('ready',({device_id})=>{spDeviceId=device_id;spReady=true;done(resolve,player)});
-    player.addListener('not_ready',()=>{spReady=false});
-    player.addListener('initialization_error',({message:text})=>{done(reject,spErr('init',text||'Spotify player could not start'))});
-    player.addListener('authentication_error',({message:text})=>{spResetPlayer();done(reject,spErr('auth',text||'Spotify authentication failed'))});
-    player.addListener('account_error',({message:text})=>{done(reject,spErr('premium',text||'Spotify Premium is required for in-app playback'))});
-    player.addListener('playback_error',({message:text})=>{
-      if(spActive)message('Spotify playback error'+(text?': '+text:''));
-    });
-    player.addListener('player_state_changed',st=>{if(st)onSPState(st)});
-    player.connect().then(ok=>{if(!ok)done(reject,spErr('sdk','Spotify player could not connect'))});
-  });
-  spPlayerPromise=promise;
-  try{return await promise}catch(err){spResetPlayer();throw err}
-}
-function onSPState(st){
-  if(!spActive||spAdvancing)return;
-  const wasPaused=spPaused,oldPos=spPos,oldDuration=spDuration;
-  spPaused=!!st.paused;spPos=Math.max(0,(st.position||0)/1000);spAt=Date.now();
-  spDuration=(st.duration||0)/1000||now().duration||0;
-  if(!st.paused){
-    spLoadedFor=state.id;
-    const t=now();
-    if(spDuration>0&&Math.abs((t.duration||0)-spDuration)>1.5){
-      t.duration=Math.round(spDuration);const savedTrack=spSaved().find(x=>x.id===t.id);if(savedTrack){savedTrack.duration=t.duration;save()}
-    }
-    if(wasPaused)handlePlay();else playback();
-  }else{
-    const ended=!wasPaused&&oldDuration>3&&oldPos>=oldDuration-2&&spPos<1;
-    if(ended){spAdvance();return}
-    if(!wasPaused)handlePause();
-  }
-  tick();
-}
-function spAdvance(){
-  if(spAdvancing)return;
-  spAdvancing=true;next(true);
-}
-async function playSpotify(t){
-  try{
-    const player=await spEnsurePlayer();
-    if(!spActive||now().id!==t.id)return;
-    if(player.activateElement&&!spActivated){spActivated=true;try{await player.activateElement()}catch{}}
-    if(!spDeviceId)throw spErr('sdk','Spotify device is not ready');
-    const start=spLoadedFor===state.id?spPos:(state.position||0);
-    const body={uris:[t.uri],position_ms:Math.max(0,Math.round(start*1000))};
-    await spApi('/me/player/play?device_id='+encodeURIComponent(spDeviceId),{method:'PUT',body});
-    spLoadedFor=state.id;spAdvancing=false;
-  }catch(err){
-    if(!spActive)return;
-    const code=err&&err.code;
-    if(code==='premium')message('Spotify Premium is required for in-app playback');
-    else if(code==='auth')message('Connect Spotify to play this song. Open Settings → Spotify.');
-    else if(code==='init'||code==='sdk'||code==='sdk_timeout')message('Spotify player could not start in this browser (DRM support is required).');
-    else if(code==='network')message('Could not reach Spotify. Check your connection.');
-    else message('Spotify playback unavailable right now'+(code==='forbidden'?' (Premium or device restriction)':''));
-    spPaused=true;spAt=Date.now();playback();
-  }
-}
-function spPause(){
-  if(!spActive)return;
-  spPos=spTime();spAt=Date.now();spPaused=true;spAdvancing=false;
-  spApi('/me/player/pause',{method:'PUT'}).catch(()=>{try{spPlayer&&spPlayer.pause()}catch{}});
-}
-function spSeek(sec){
-  if(!spActive)return;
-  const dur=spDuration||now().duration||0;
-  const to=Math.max(0,dur?Math.min(dur,sec):sec);
-  spPos=to;spAt=Date.now();
-  spApi('/me/player/seek?position_ms='+Math.round(to*1000),{method:'PUT'}).catch(()=>{});
-  tick();
-}
 function applyVolume(){
   audio.volume=state.volume;
-  if(spPlayer&&spReady){try{const p=spPlayer.setVolume(Math.max(0,Math.min(1,state.volume)));if(p&&p.catch)p.catch(()=>{})}catch{}}
   if(ytPlayer&&ytReady){try{ytPlayer.setVolume(Math.round(Math.max(0,Math.min(1,state.volume))*100))}catch{}}
 }
-async function saveSPTrack(t){
-  if(!t||!t.sp)return;
-  const list=spSaved();
-  if(!list.some(x=>x.id===t.id)){
-    list.unshift({id:t.id,sp:t.sp,uri:t.uri,name:t.name,artist:t.artist,album:t.album,genre:'Spotify',art:-3,image:t.image?t.image:'',duration:t.duration||0,type:'Music'});
-    state.spotify=list;syncTracks();save();
-  }
-  library();paintMain();paintSPResults();
-}
-async function importSpotifyLink(trackId){
-  if(!/^[A-Za-z0-9]{22}$/.test(trackId))return;
-  const id='sp'+trackId;
-  if(spSaved().some(x=>x.id===id)){message('Already in your Spotify library');return}
-  message('Importing from Spotify…');
-  let meta=null;
-  // 1) Reuse metadata from recent searches.
-  for(const list of spCache.values()){const hit=list.find(x=>x.spotifyId===trackId);if(hit){meta={...hit};break}}
-  const current=spSearchState.results.find(x=>x.spotifyId===trackId);
-  if(!meta&&current)meta={spotifyId:current.sp,title:current.name,artist:current.artist,album:current.album,image:current.image,duration:current.duration,uri:current.uri};
-  // 2) Self-hosted server proxy (client credentials) can look up full track metadata.
-  if(!meta&&spServer){
-    try{
-      const r=await fetch('/api/spotify/track?id='+encodeURIComponent(trackId));
-      if(r.ok){const d=await r.json();if(d&&d.track)meta=d.track}
-      else if(r.status===404){message('That Spotify track could not be found');return}
-      else if(r.status===503)spServer=false;
-    }catch{}
-  }
-  // 3) The signed-in user's token can look up full track metadata too.
-  if(!meta&&state.spAuth&&state.spAuth.access){
-    try{const d=await spApi('/tracks/'+encodeURIComponent(trackId));const n=normalizeSpotifyTrack(d);if(n)meta=n}
-    catch(err){if(err&&err.code==='notfound'){message('That Spotify track could not be found');return}}
-  }
-  // 4) Public oEmbed gives at least the title and artwork (title only, so no artist).
-  if(!meta){
-    try{
-      const r=await fetch('https://open.spotify.com/oembed?url='+encodeURIComponent('https://open.spotify.com/track/'+trackId));
-      if(r.ok){const d=await r.json();const title=String(d.title||'').trim();meta={title:title||'Spotify track',artist:'Spotify',image:d.thumbnail_url||''}}
-      else if(r.status===404||r.status===400){message('That Spotify track could not be found');return}
-    }catch{}
-  }
-  const t=spTrack({
-    spotifyId:trackId,
-    title:(meta&&meta.title)||'Spotify track',
-    artist:(meta&&meta.artist)||'Spotify',
-    album:(meta&&meta.album)||undefined,
-    image:(meta&&meta.image)||'',
-    duration:(meta&&meta.duration)||0,
-    uri:(meta&&meta.uri)||('spotify:track:'+trackId)
-  });
-  if(!t){message('That Spotify track could not be imported');return}
-  await saveSPTrack(t);
-  search='';go('spotify');message('Added to your Spotify library');
-}
 async function removeTrackEverywhere(id,fallback){
-  if(state.id===id)select(fallback||'t17',[],'p0',false,false);
+  if(state.id===id)select(fallback||catalog[0].id,[],'p0',false,false);
   for(const k of ['likes','queue','past','recent','hidden'])state[k]=exclude(state[k]||[],id);
   for(const p of state.custom)p.ids=exclude(p.ids,id);
   delete state.plays[id];delete state.marks[id];
 }
-async function removeSPTrack(id){
-  const wasSaved=spSaved().some(x=>x.id===id);
-  state.spotify=spSaved().filter(x=>x.id!==id);
-  await removeTrackEverywhere(id);
-  syncTracks();save();render();
-  message(wasSaved?'Removed from your Spotify library':'Removed');
-}
-function spSettings(){
-  const redirect=spRedirectUri(),auth=state.spAuth&&state.spAuth.access;
-  modal('Spotify',`<p>Search and metadata come from the official Spotify Web API. In-app playback uses the Spotify Web Playback SDK and requires Spotify Premium. Your library and tokens stay on this device.</p>
-    <div class="spsteps">
-      <p><b>1.</b> Create a free app at developer.spotify.com/dashboard.</p>
-      <p><b>2.</b> Add this Redirect URI to the app:</p>
-      <div class="spuri"><code>${h(redirect)}</code>${btn('spcopyuri','share-2','Copy redirect URI','',18)}<span id="spcopyok" aria-live="polite"></span></div>
-      <p><b>3.</b> Paste the app's Client ID here and save.</p>
-    </div>
-    <form id="spidform"><input id="spid" aria-label="Spotify Client ID" placeholder="Spotify Client ID" value="${h(state.spClientId||'')}" autocomplete="off" spellcheck="false"><button class="primary">Save</button></form>
-    <div class="spactions">${state.spClientId?(auth?`<p class="spconnected">${svg('circle-check',18)} Connected to Spotify</p>${option('spdisconnect','x','Disconnect Spotify')}`:option('spconnect','play','Connect Spotify')):''}${spServer?'<p class="spnote">This server can search Spotify with its own credentials. In-app playback still needs your Spotify connection.</p>':''}</div>`);
-  $('spidform').onsubmit=e=>{e.preventDefault();state.spClientId=$('spid').value.trim();save();spSettings();message(state.spClientId?'Spotify Client ID saved':'Spotify Client ID cleared')};
-  setTimeout(()=>{if(!state.spClientId)$('spid')?.focus({preventScroll:true})},0);
-}
 function detail(o){
   let ids=clean(o.ids);
-  const liked=o.id==='liked',history=o.id==='history',files=o.id==='files',spotify=o.id==='spotify',youtube=o.id==='youtube',artist=o.kind==='Artist';
+  const liked=o.id==='liked',history=o.id==='history',files=o.id==='files',youtube=o.id==='youtube',artist=o.kind==='Artist';
   const more=o.editable?btn('edit:'+o.id,'pencil','Edit playlist')+btn('addsongs:'+o.id,'list-plus','Add songs'):
-    files?btn('import','upload','Import audio'):spotify?btn('spadd','plus','Add from Spotify'):youtube?btn('ytadd','plus','Add a song'):liked||history?'':artist?`<button class="outline" data-do="save:${o.id}">${state.saved.includes(o.id)?'Following':'Follow'}</button>`:btn('save:'+o.id,state.saved.includes(o.id)?'circle-check':'circle-plus','Save to Your Library',state.saved.includes(o.id)?'green':'',30);
+    files?btn('import','upload','Import audio'):youtube?btn('ytadd','plus','Add a song'):liked||history?'':artist?`<button class="outline" data-do="save:${o.id}">${state.saved.includes(o.id)?'Following':'Follow'}</button>`:btn('save:'+o.id,state.saved.includes(o.id)?'circle-check':'circle-plus','Save to Your Library',state.saved.includes(o.id)?'green':'',30);
   const count=ids.length;
-  const by=o.artist||(o.editable||liked||files||history||spotify||youtube?state.name:'Music');
-  const also=artist?shelf('Discography',['a'+o.art],'album'):o.kind==='Album'?shelf('More like this',recs(track(ids[0])).slice(0,8),'similar'):o.editable&&count?shelf('Recommended',recs(track(ids[0])).filter(id=>!ids.includes(id)).slice(0,8),'additions'):'';
+  const by=o.artist||(o.editable||liked||files||history||youtube?state.name:'Music');
+  const artistAlbums=artist?albums.filter(a=>a.artistId===o.id).map(a=>a.id):[];
+  const also=artist?shelf('Albums',artistAlbums,'album'):o.kind==='Album'?shelf('More like this',recs(track(ids[0])).slice(0,8),'similar'):o.editable&&count?shelf('Recommended',recs(track(ids[0])).filter(id=>!ids.includes(id)).slice(0,8),'additions'):'';
   const duration=ids.reduce((n,id)=>n+(track(id).duration||0),0);
   if(filter)ids=ids.filter(id=>(track(id).name+' '+track(id).artist).toLowerCase().includes(filter.toLowerCase()));
   if(sort!=='Custom order')ids.sort((a,b)=>sort==='Duration'?track(a).duration-track(b).duration:track(a)[sort==='Title'?'name':'artist'].localeCompare(track(b)[sort==='Title'?'name':'artist']));
   return `<div class="hero">${art(o)}<div><small>${o.kind}</small><h1>${h(o.name)}</h1>
-  <div class="description">${h(o.description||'')}</div><b>${h(by)}</b> • ${o.id==='show'?count+' episodes':o.id==='book'?count+' chapters':qty(count)}${duration?' • '+clock(duration):''}</div></div>
+  <div class="description">${h(o.description||'')}</div><b>${h(by)}</b> • ${qty(count)}${duration?' • '+clock(duration):''}</div></div>
   <div class="actions">${playBtn(o.id)}${btn('shuffle','shuffle','Shuffle',state.shuffle?'green':'',25)}${more}${btn('context:'+o.id,'ellipsis','More options','',25)}<label>${svg('search',18)}<input id="filter" placeholder="Filter" value="${h(filter)}" aria-label="Filter tracks"></label><button data-do="sort">${sort} ${svg('list',17)}</button></div>
-  ${ids.length?'<div class="tablehead"><span>#　 Title</span><span>Album</span>'+svg('clock-3',16)+'</div>'+rows(ids):`<div class="empty"><h2>${filter?'No matches':liked?'Songs you like will appear here':spotify?'Search Spotify or paste a track link to add songs':youtube?'Search for full songs above, or paste a video link in the search box':files?'Import your own MP3, M4A, WAV, FLAC or OGG files — full songs, free, on this device':history?'Your history starts with a play':'Add your first song'}</h2><button class="primary" data-do="${files?'import':o.editable?'addsongs:'+o.id:spotify?'spadd':youtube?'ytadd':'browse'}">${files?'Choose files':o.editable?'Add songs':spotify?'Add from Spotify':youtube?'Add a song':'Find music'}</button></div>`}
+  ${ids.length?'<div class="tablehead"><span>#　 Title</span><span>Album</span>'+svg('clock-3',16)+'</div>'+rows(ids):`<div class="empty"><h2>${filter?'No matches':liked?'Songs you like will appear here':youtube?'Search for songs above, or paste a video link in the search box':files?'Import your own MP3, M4A, WAV, FLAC or OGG files — free, on this device':history?'Your history starts with a play':'Add your first song'}</h2><button class="primary" data-do="${files?'import':o.editable?'addsongs:'+o.id:youtube?'ytadd':'browse'}">${files?'Choose files':o.editable?'Add songs':youtube?'Add a song':'Find music'}</button></div>`}
   ${also}`;
 }
 function paintMain(){
   const r=route(),m=$('main'),o=collection(r),section=sections[r.slice(4)];
   m.className=r==='home'?'feed':o?'detail':'other';
-  m.style.setProperty('--color',o?.art===-1?'#51379d':albums[o?.art]?.color||'#3b334e');
+  m.style.setProperty('--color',o?.id==='liked'?'#51379d':'#3b334e');
   if(r==='library'){library();return}
   m.innerHTML=(r!=='home'&&r!=='search'?btn('back','chevron-left','Back','mobileback',26):'')+
     (r==='home'?home():r==='search'?results():o?detail(o):section?shelf(section.name,section.ids,'expanded',true):home());
-  if(r==='search'){syncYTSearch();syncSPSearch()}  
+  if(r==='search')syncYTSearch();
 }
 function controls(big=false){
-  const playing=!isPaused(),skip=now().type!=='Music';
+  const playing=!isPaused();
   return `<div class="controls">${btn('shuffle','shuffle','Shuffle',state.shuffle?'green dot':'',big?25:19)}
-  ${btn(skip?'rewind':'prev',skip?'rewind':'skip-back',skip?'Back 15 seconds':'Previous','',big?31:21,true)}
+  ${btn('prev','skip-back','Previous','',big?31:21,true)}
   ${btn('toggle',playing?'pause':'play',playing?'Pause':'Play','playbutton',big?32:20,true)}
-  ${btn(skip?'fast':'next',skip?'fast-forward':'skip-forward',skip?'Forward 15 seconds':'Next','',big?31:21,true)}
+  ${btn('next','skip-forward','Next','',big?31:21,true)}
   ${btn('repeat',state.repeat===2?'repeat-1':'repeat','Repeat',state.repeat?'green dot':'',big?25:19)}</div>`;
 }
 function progress(){
   return `<div class="progress"><span class="elapsed">0:00</span><input class="seek" aria-label="Seek" type="range" min="0" max="1000" value="0"><span class="total">${fmt(now().duration)}</span></div>`;
 }
 function playback(){
-  const t=now(),vol=state.volume,paused=isPaused();
+  const t=now(),vol=state.volume,paused=isPaused(),videoBtn=t.yt?btn('video',showVideo?'video-off':'video',showVideo?'Hide video':'Show video',showVideo?'green':'',18):'';
   $('player').innerHTML=`<div class="current"><button class="info" data-do="expand">${art(t)}<span class="lines"><b>${h(t.name)}</b><small>${h(t.artist)}</small></span></button>${heart(t.id)}${btn('toggle',paused?'play':'pause',paused?'Play':'Pause','phoneplay',24,true)}</div>
   <div class="transport">${controls()}${progress()}</div>
   <div class="utilities">${btn('panel:now','square-play','Now Playing view',panel==='now'?'green':'',18)}
   ${btn('timer','timer','Sleep timer',deadline?'green':'',18)}${btn('panel:queue','list-music','Queue',panel==='queue'?'green':'',20)}
   ${btn('mute',vol===0?'volume-x':vol<.5?'volume-1':'volume-2','Mute or unmute','',19)}
   <input type="range" aria-label="Volume" class="volume" min="0" max="100" value="${vol*100}" style="--pct:${vol*100}%">
-  ${btn('expand','maximize-2','Expand player','',18)}</div>`;
-  $('player').style.setProperty('--tint',albums[t.art]?.color||'#484848');
+  ${videoBtn}${btn('expand','maximize-2','Expand player','',18)}</div>`;
+  $('player').style.setProperty('--tint','#484848');
   $('expanded').hidden=!full;
   if(full){
-    $('expanded').style.setProperty('--tint',albums[t.art]?.color||'#444');
+    $('expanded').style.setProperty('--tint','#444');
     $('expanded').innerHTML=`<div class="bigwrap"><div class="bighead">${btn('closefull','chevron-down','Close player','',28)}<b>${h(collection(state.source)?.name||'Now Playing')}</b>${btn('context:'+t.id,'ellipsis','Song options','',25)}</div>
-    ${t.yt?'<div class="ytph" id="ytph"></div>':art(t)}<div class="bigtitle"><div class="lines"><b>${h(t.name)}</b><small>${h(t.artist)}</small></div>${heart(t.id)}</div>
-    ${progress()}${controls(true)}<div class="bigfoot">${btn('timer','timer','Sleep timer')}${t.sp?'':`<button data-do="speed">${state.speed}×</button>`}${btn('share:'+t.id,'share-2','Share') }${btn('panel:queue','list-music','Queue')}</div></div>`;
+    ${t.yt&&showVideo?'<div class="ytph" id="ytph"></div>':art(t)}<div class="bigtitle"><div class="lines"><b>${h(t.name)}</b><small>${h(t.artist)}</small></div>${heart(t.id)}</div>
+    ${progress()}${controls(true)}<div class="bigfoot">${btn('timer','timer','Sleep timer')}${t.yt?videoBtn:`<button data-do="speed">${state.speed}×</button>`}${btn('share:'+t.id,'share-2','Share') }${btn('panel:queue','list-music','Queue')}</div></div>`;
   }
   syncYTBox();side();tick();
 }
@@ -854,18 +498,18 @@ function side(){
   const el=$('panel');el.hidden=!panel;
   if(!panel)return;
   const t=now();
-  const source=t.sp?'Playing from Spotify':t.yt?'Playing full song':t.local?'On this device':t.file?'Original narrated short':'Original instrumental';
+  const source=t.yt?'Playing online':t.local?'On this device':'Playing';
   el.innerHTML=`<div class="sidehead"><h3>${panel==='queue'?'Queue':'Now Playing'}</h3>${btn('closepanel','x','Close panel')}</div>`+
     (panel==='queue'?`<h4>Now playing</h4>${row(t.id,0,'current')}<div class="sidehead"><h4>Next up</h4><button data-do="clear">Clear queue</button></div>${state.queue.map((id,i)=>row(id,i,'queue')).join('')||'<p>Your queue is empty.</p>'}
     <h4>Recommended</h4>${recs(t).filter(id=>!state.queue.includes(id)).slice(0,5).map((id,i)=>row(id,i,'current')).join('').replaceAll('data-do="toggle"','data-do="suggest"')}`:
     `<button class="sideart" data-do="expand">${art(t)}</button><div class="bigtitle"><div class="lines"><b>${h(t.name)}</b><small>${h(t.artist)}</small></div>${heart(t.id)}</div>
-    <div class="box"><h3>${h(t.album)}</h3><p>${t.sp?'Spotify':t.yt?'Online':h(t.genre)+(t.bpm?' • '+t.bpm+' BPM':'')}</p>
-    ${source}${t.sp?option('spcopy:'+t.id,'link','Copy Spotify link'):t.yt?option('ytcopy:'+t.id,'link','Copy link'):!t.local&&!t.file?option('open:r'+t.art,'user-round','View artist'):''}</div>
+    <div class="box"><h3>${h(t.album)}</h3><p>${t.yt?'Online':h(t.genre)}</p>
+    ${source}${t.yt?option('ytcopy:'+t.id,'link','Copy link'):t.artistId?option('open:'+t.artistId,'user-round','View artist'):''}</div>
     <div class="sidehead"><h4>Next in queue</h4><button data-do="panel:queue">Open queue</button></div>${state.queue[0]?row(state.queue[0],0,'queue'):''}`);
 }
 function tick(){
-  const time=spActive?spTime():ytActive?ytTime():(audio.getAttribute('src')?audio.currentTime:state.position||0);
-  const raw=spActive?(spDuration||now().duration||0):ytActive?(ytDuration||now().duration||0):(audio.duration||now().duration||0);
+  const time=ytActive?ytTime():(audio.getAttribute('src')?audio.currentTime:state.position||0);
+  const raw=ytActive?(ytDuration||now().duration||0):(audio.duration||now().duration||0);
   const length=Number.isFinite(raw)&&raw>0?raw:1;
   document.querySelectorAll('.elapsed').forEach(e=>e.textContent=fmt(time));
   document.querySelectorAll('.total').forEach(e=>e.textContent=fmt(length));
@@ -887,20 +531,15 @@ function navigate(){
 }
 window.addEventListener('hashchange',navigate);
 function persistPosition(){
-  if(spActive){
-    if(spLoadedFor===state.id)state.position=spTime();
-    save();return;
-  }
   if(ytActive){
     if(state.id===ytLoadedFor)state.position=ytTime();
     save();return;
   }
   if(!audio.getAttribute('src'))return;
   state.position=audio.currentTime||0;
-  if(now().type!=='Music')state.marks[state.id]=audio.ended?0:state.position;
   save();
 }
-function pauseMedia(){if(spActive)spPause();else if(ytActive){ytPause();handlePause()}else audio.pause()}
+function pauseMedia(){if(ytActive){ytPause();handlePause()}else audio.pause()}
 // ---- YouTube IFrame Player engine (official API: https://developers.google.com/youtube/iframe_api_reference) ----
 function ytTime(){
   if(!ytActive)return 0;
@@ -913,11 +552,11 @@ function ytLoadApi(){
   if(window.YT&&window.YT.Player)return Promise.resolve(window.YT);
   if(ytApiPromise)return ytApiPromise;
   ytApiPromise=new Promise((resolve,reject)=>{
-    const timer=setTimeout(()=>{ytApiPromise=null;reject(spErr('sdk_timeout','Player API did not load'))},15000);
+    const timer=setTimeout(()=>{ytApiPromise=null;reject(ytErr('sdk_timeout','Player API did not load'))},15000);
     window.onYouTubeIframeAPIReady=()=>{clearTimeout(timer);resolve(window.YT)};
     if(!document.querySelector('script[data-yt-api]')){
       const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';s.async=true;s.dataset.ytApi='1';
-      s.onerror=()=>{clearTimeout(timer);ytApiPromise=null;reject(spErr('sdk','Player API is unavailable'))};
+      s.onerror=()=>{clearTimeout(timer);ytApiPromise=null;reject(ytErr('sdk','Player API is unavailable'))};
       document.head.appendChild(s);
     }
   });
@@ -930,7 +569,7 @@ async function ytEnsurePlayer(){
     const YT=await ytLoadApi();
     if(ytPlayer&&ytReady)return ytPlayer;
     await new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>reject(spErr('sdk_timeout','Player did not start')),15000);
+      const timer=setTimeout(()=>reject(ytErr('sdk_timeout','Player did not start')),15000);
       const player=new YT.Player('ytplayer',{
         width:'240',height:'135',
         playerVars:{autoplay:0,controls:0,disablekb:1,fs:0,iv_load_policy:3,modestbranding:1,playsinline:1,rel:0,origin:location.origin},
@@ -1019,11 +658,13 @@ async function ytPlay(t){
   }
 }
 function syncYTBox(){
-  const box=$('ytbox'),t=now(),show=ytActive&&!!t.yt;
+  const box=$('ytbox'),t=now(),show=ytActive&&!!t.yt,visible=show&&showVideo;
+  // The iframe stays mounted and playing while hidden: the audio-only class only moves it off screen.
   box.hidden=!show;
-  box.classList.toggle('big',show&&full);
+  box.classList.toggle('audio-only',show&&!showVideo);
+  box.classList.toggle('big',visible&&full);
   if(!show)return;
-  if(full){
+  if(visible&&full){
     const ph=$('ytph');
     if(ph){
       const r=ph.getBoundingClientRect();
@@ -1042,15 +683,8 @@ function loadSong(){
   const artwork=t.image?[{src:t.image,sizes:'300x300'}]:[{src:'icon512.png',sizes:'512x512',type:'image/png'}];
   const setMeta=()=>{if('mediaSession' in navigator&&'MediaMetadata' in window)navigator.mediaSession.metadata=new MediaMetadata({title:t.name,artist:t.artist,album:t.album,artwork})};
   ytAdvancing=false;
-  if(t.sp){
-    if(ytActive||ytPlayer){ytActive=false;ytLoadedFor='';try{ytPlayer&&ytReady&&ytPlayer.stopVideo()}catch{}}
-    spActive=true;spLoadedFor='';spPaused=true;spPos=0;spAt=Date.now();spDuration=t.duration||0;spAdvancing=false;
-    audio.pause();audio.removeAttribute('src');try{audio.load()}catch{}
-    applyVolume();setMeta();syncYTBox();return;
-  }
-  if(spActive||spPlayer){spActive=false;spLoadedFor='';spAdvancing=false;try{spPlayer&&spReady&&spPlayer.pause().catch(()=>{})}catch{}}
   if(t.yt){
-    // YouTube tracks never touch the <audio> element: they play inside the visible official iframe.
+    // Online songs play inside the official iframe; it is hidden by default but keeps playing.
     audio.pause();audio.removeAttribute('src');try{audio.load()}catch{}
     if(ytLoadedFor!==t.id){ytPaused=true;ytPos=0;ytAt=Date.now();ytDuration=t.duration||0;ytWantPlay=false}
     ytActive=true;
@@ -1058,8 +692,8 @@ function loadSong(){
   }
   ytActive=false;ytLoadedFor='';ytWantPlay=false;
   try{ytPlayer&&ytReady&&ytPlayer.stopVideo()}catch{}
-  trackUrl=t.file?'':URL.createObjectURL(t.blob||compose(t));
-  audio.src=t.file||trackUrl;
+  trackUrl=URL.createObjectURL(t.blob);
+  audio.src=trackUrl;
   audio.volume=state.volume;audio.playbackRate=state.speed;
   const start=state.position||state.marks[t.id]||0;
   if(start>0)audio.currentTime=start;
@@ -1067,17 +701,6 @@ function loadSong(){
 }
 function resume(){
   const t=now();
-  if(t.sp){
-    spActive=true;
-    if(spLoadedFor===t.id&&spReady&&!spPaused){/* already playing */}
-    else if(spLoadedFor===t.id&&spReady&&spPaused&&spPos>0){
-      spPaused=false;spAt=Date.now()-spPos*1000;
-      try{if(spPlayer.activateElement&&!spActivated){spActivated=true;spPlayer.activateElement().catch(()=>{})}}catch{}
-      try{const p=spPlayer.resume();if(p&&p.catch)p.catch(()=>playSpotify(t))}catch{playSpotify(t)}
-    }else playSpotify(t);
-    playback();
-    return;
-  }
   if(t.yt){
     ytActive=true;syncYTBox();
     ytPlay(t);
@@ -1104,8 +727,7 @@ function startList(ids,id,source){
 }
 function next(natural=false){
   if(natural&&state.repeat===2){
-    if(spActive){state.position=0;spSeek(0);resume()}
-    else if(ytActive){ytSeek(0);ytPaused=false;ytAt=Date.now();ytPlay(now())}
+    if(ytActive){ytSeek(0);ytPaused=false;ytAt=Date.now();ytPlay(now())}
     else{audio.currentTime=0;resume()}
     return;
   }
@@ -1116,8 +738,7 @@ function next(natural=false){
   if((state.auto||!natural)&&now().type==='Music'){
     const ids=recs(now());if(ids.length){startList(ids.slice(0,12),null,'radio');return}
   }
-  if(spActive){spPause();spPos=0;state.position=0}
-  else if(ytActive){ytPause();ytPos=0;ytAt=Date.now();state.position=0;try{ytPlayer&&ytReady&&ytPlayer.seekTo(0,true)}catch{}}
+  if(ytActive){ytPause();ytPos=0;ytAt=Date.now();state.position=0;try{ytPlayer&&ytReady&&ytPlayer.seekTo(0,true)}catch{}}
   else{audio.pause();audio.currentTime=0;persistPosition()}
   playback();
 }
@@ -1126,7 +747,6 @@ function previous(){
   const [id,...rest]=state.past;state.past=rest;select(id,[state.id,...state.queue],state.source,true,false);
 }
 function seek(seconds){
-  if(spActive){spSeek(seconds);return}
   if(ytActive){ytSeek(seconds);return}
   if(!audio.getAttribute('src'))loadSong();
   audio.currentTime=Math.max(0,Math.min(audio.duration||now().duration,seconds));tick();
@@ -1137,24 +757,18 @@ function handlePlay(){
   save();playback();library();paintMain();
 }
 function handlePause(){persistPosition();playback();paintMain()}
-audio.onended=()=>{if(!spActive&&!ytActive)next(true)};
-audio.onpause=()=>{if(!spActive&&!ytActive)handlePause()};
-audio.onplay=()=>{if(!spActive&&!ytActive)handlePlay()};
+audio.onended=()=>{if(!ytActive)next(true)};
+audio.onpause=()=>{if(!ytActive)handlePause()};
+audio.onplay=()=>{if(!ytActive)handlePlay()};
 audio.ontimeupdate=tick;
-setInterval(()=>{if(!spActive&&!ytActive&&!audio.paused)persistPosition()},5000);
-// Spotify/YouTube progress, duration sync and natural end detection (their players have no timeupdate event).
-let spTicks=0;
+setInterval(()=>{if(!ytActive&&!audio.paused)persistPosition()},5000);
+// Online progress, duration sync and natural end detection (the iframe player has no timeupdate event).
+let ytTicks=0;
 setInterval(()=>{
-  if(!spActive&&!ytActive)return;
+  if(!ytActive)return;
   tick();
-  if(spActive){
-    if(spLoadedFor!==state.id||spPaused||spAdvancing)return;
-    if(++spTicks%12===0)persistPosition();
-    if(spDuration>0&&spTime()>=spDuration-0.4)spAdvance();
-  }else if(ytActive){
-    if(ytLoadedFor!==state.id||ytPaused||ytAdvancing)return;
-    if(++spTicks%12===0)persistPosition();
-  }
+  if(ytLoadedFor!==state.id||ytPaused||ytAdvancing)return;
+  if(++ytTicks%12===0)persistPosition();
 },400);
 window.addEventListener('resize',()=>{if(ytActive)syncYTBox()});
 $('expanded').addEventListener('scroll',()=>{if(ytActive&&full)syncYTBox()});
@@ -1182,10 +796,8 @@ function playlistEditor(id,seed){
 function context(id){
   const t=track(id),o=item(id),inList=state.custom.find(x=>x.id===route());
   if(!o)return;
-  if(o.id==='spotify'&&!t){modal(o.name,option('spadd','plus','Add from Spotify')+option('browse','search','Search Spotify'));return}
   if(o.id==='youtube'&&!t){modal(o.name,option('ytadd','plus','Add a song')+option('browse','search','Search music'));return}
   const pinned=state.pins.includes(id);
-  const spSavedItem=!!t?.sp&&spSaved().some(x=>x.id===id);
   const ytSavedItem=!!t?.yt&&ytSaved().some(x=>x.id===id);
   const options=[
     ['play:'+id,'play','Play'],
@@ -1196,28 +808,27 @@ function context(id){
       ['enqueue:'+id,'list-end','Add to queue'],
       ...(inList?.ids.includes(id)?[['remove:'+id,'circle-minus','Remove from playlist'],['first:'+id,'arrow-up','Move to top']]:[]),
       ...(t.yt?[
-        ...(!ytSavedItem?[['ytadd:'+id,'circle-plus','Add to your saved songs']]:[]),
+        ...(!ytSavedItem&&!t.artistId?[['ytadd:'+id,'circle-plus','Add to your saved songs']]:[]),
         ['ytcopy:'+id,'link','Copy link'],
         ...(ytSavedItem?[['ytforget:'+id,'trash-2','Remove from your saved songs']]:[]),
+        ...(t.artistId?[['open:'+t.artistId,'user-round','Go to artist']]:[]),
+        ...(t.albumId?[['open:'+t.albumId,'album','Go to album']]:[]),
         ['radio:'+id,'radio','Go to song radio']
-      ]:t.sp?[
-        ...(!spSavedItem?[['spadd:'+id,'circle-plus','Add to your Spotify library']]:[]),
-        ['spcopy:'+id,'link','Copy Spotify link'],
-        ...(spSavedItem?[['spforget:'+id,'trash-2','Remove from your Spotify library']]:[])
       ]:[
-        ...(!t.local&&!t.file?[['open:r'+t.art,'user-round','Go to artist'],['open:a'+t.art,'album','Go to album']]:[]),
-        ...(t.type==='Music'?[['radio:'+id,'radio','Go to song radio']]:[]),
+        ...(t.artistId?[['open:'+t.artistId,'user-round','Go to artist']]:[]),
+        ...(t.albumId?[['open:'+t.albumId,'album','Go to album']]:[]),
+        ['radio:'+id,'radio','Go to song radio'],
         ...(t.local?[['forget:'+id,'trash-2','Remove from this device']]:[])
       ]),
-      ...(t.type==='Music'?[['hide:'+id,'circle-minus',state.hidden.includes(id)?'Allow in recommendations':'Not interested']]:[])
+      ['hide:'+id,'circle-minus',state.hidden.includes(id)?'Allow in recommendations':'Not interested']
     ]:[
-      ...(!o.editable&&!['liked','history','files','spotify','youtube','radio'].includes(id)?[['save:'+id,'library-big',state.saved.includes(id)?'Remove from Your Library':'Save to Your Library']]:[]),
+      ...(!o.editable&&!['liked','history','files','youtube','radio'].includes(id)?[['save:'+id,'library-big',state.saved.includes(id)?'Remove from Your Library':'Save to Your Library']]:[]),
       ...(o.editable||state.saved.includes(id)||id==='liked'?[['pin:'+id,'pin',pinned?'Unpin from library':'Pin in library']]:[]),
       ...(o.editable?[['edit:'+id,'pencil','Edit details'],['addsongs:'+id,'list-plus','Add songs'],['delete:'+id,'trash-2','Delete playlist']]:[]),
       ['enqueue:'+id,'list-end','Add to queue']
     ]),
     ...(route()==='home'?[['omit:'+id,'circle-minus','Remove from Home shortcuts']]:[]),
-    ...(!t?.local&&!t?.sp&&!t?.yt&&!o.editable&&!['liked','files','history','radio','spotify','youtube'].includes(id)?[['share:'+id,'share-2','Share']]:[])
+    ...(!t?.local&&!t?.yt&&!o.editable&&!['liked','files','history','radio','youtube'].includes(id)?[['share:'+id,'share-2','Share']]:[])
   ];
   modal(o.name,options.map(v=>option(...v)).join(''));
 }
@@ -1268,10 +879,9 @@ function settings(){
     option('speed','audio-lines','Playback speed · '+state.speed+'×')+option('timer','timer','Sleep timer')+
     option('equalizer','sliders-horizontal','Equalizer')+option('stats','history','Your listening stats')+
     option('ytsettings','play','Online search & playback · '+(ytHasUserKey()?'Official API key':ytServer?'Server search':'Free search (no key)'))+
-    option('spsettings','headphones','Spotify · '+(state.spAuth&&state.spAuth.access?'Connected':state.spClientId?'Not connected':'Set up'))+
     option('resetprefs','rotate-ccw','Restore hidden songs and tiles')+
     option('install','circle-arrow-down','Install Music')+option('keys','keyboard','Keyboard shortcuts')+
-    '<p>Music stores your library and listening preferences on this device. Recommendations use likes, plays, artists and genres. The included tracks are original demos.</p>');
+    '<p>Music stores your library and listening preferences on this device. Recommendations use likes, plays, artists and genres. The included songs are real tracks played through the official embedded player.</p>');
 }
 function choices(title,prefix,list){
   modal(title,list.map(v=>option(prefix+':'+v,'chevron-right',v)).join(''));
@@ -1291,7 +901,7 @@ function shareBase(){
 async function share(id){
   const shared=track(id);
   if(shared?.local){message('Local audio stays on this device');return}
-  const url=shared?.sp?'https://open.spotify.com/track/'+shared.sp:shared?.yt?youtubeWatchUrl(shared.yt):shareBase()+'#'+id;
+  const url=shared?.yt?youtubeWatchUrl(shared.yt):shareBase()+'#'+id;
   try{
     if(navigator.share)await navigator.share({title:item(id).name,url});
     else {await navigator.clipboard.writeText(url);message('Link copied')}
@@ -1299,16 +909,15 @@ async function share(id){
 }
 async function act(spec,el){
   const [a,id,arg]=spec.split(':');
-  if(dialog.open&&a!=='spcopyuri')dialog.close();
+  if(dialog.open)dialog.close();
   const t=now();
   switch(a){
     case 'dismiss':break;
-    case 'home':category='All';go('home');break;
+    case 'home':go('home');break;
     case 'back':if(history.length>1)history.back();else go('home');break;
     case 'forward':history.forward();break;
     case 'browse':search='';go('search');break;
     case 'open':if(track(id))startList([id,...recs(track(id))],id,null);else go(id);break;
-    case 'category':category=id;paintMain();break;
     case 'collapse':if(mobile())go('library');else $('workspace').classList.toggle('compact');break;
     case 'widen':$('workspace').classList.remove('compact');$('workspace').classList.toggle('widen');break;
     case 'libkind':libKind=libKind===id?'':id;library();break;
@@ -1318,14 +927,14 @@ async function act(spec,el){
     case 'sort':choices('Sort by','order',['Custom order','Title','Artist','Duration']);break;
     case 'order':sort=id;paintMain();break;
     case 'toggle':if(isPaused())resume();else pauseMedia();break;
+    case 'video':showVideo=!showVideo;playback();break;
     case 'play':
       if(!isPaused()&&(isSong(id)?state.id===id:state.source===id)){pauseMedia();break}
       if(isSong(id))startList([id,...recs(track(id))],id,null);
       else startList(route()===id&&activeList.length&&collection(id).ids.includes(activeList[0])?activeList:collection(id).ids,null,id);
       break;
-    case 'row':if(id===state.id&&(spActive||ytActive||audio.getAttribute('src')))act('toggle');else startList(activeList,id,route());break;
+    case 'row':if(id===state.id&&(ytActive||audio.getAttribute('src')))act('toggle');else startList(activeList,id,route());break;
     case 'ytrow':if(id===state.id){if(isPaused())resume();else pauseMedia()}else startList(ytState.results.map(x=>x.id),id,'ytsearch');break;
-    case 'sprow':if(id===state.id){if(isPaused())resume();else pauseMedia()}else startList(spSearchState.results.map(x=>x.id),id,'spsearch');break;
     case 'next':next();break;
     case 'prev':previous();break;
     case 'fast':seek(mediaTime()+15);break;
@@ -1384,8 +993,7 @@ async function act(spec,el){
     }
     case 'delete':modal('Delete playlist?',option('confirm:'+id,'trash-2','Delete '+collection(id).name)+option('dismiss','x','Cancel'));break;
     case 'confirm':state.custom=state.custom.filter(x=>x.id!==id);state.pins=exclude(state.pins,id);go('home');library();break;
-    case 'import':choices('Import on this device','pick',['Music','Podcasts','Audiobooks']);break;
-    case 'pick':$('files').dataset.kind=id;$('files').click();break;
+    case 'import':$('files').click();break;
     case 'forget':modal('Remove local copy?',option('drop:'+id,'trash-2','Remove '+track(id).name)+option('dismiss','x','Cancel'));break;
     case 'drop':removeFile(id);break;
     case 'settings':settings();break;
@@ -1393,7 +1001,7 @@ async function act(spec,el){
       $('rename').onsubmit=e=>{e.preventDefault();state.name=$('username').value.trim()||'Music Fan';dialog.close();save();render()};break;
     case 'auto':state.auto=!state.auto;settings();break;
     case 'speed':choices('Playback speed','rate',['0.75','1','1.25','1.5','1.75','2']);break;
-    case 'rate':if(spActive){message('Playback speed is not available for Spotify tracks');break}
+    case 'rate':
       if(ytActive&&ytPlayer&&ytReady){try{ytPlayer.setPlaybackRate(+id)}catch{}}
       state.speed=+id;audio.playbackRate=+id;playback();message('Speed · '+id+'×');break;
     case 'timer':modal('Sleep timer',[5,10,15,30,45,60].map(n=>option('sleep:'+n,'moon',n+' minutes')).join('')+(deadline?option('sleep:0','x','Cancel · '+Math.ceil((deadline-Date.now())/60000)+' min left'):''));break;
@@ -1418,33 +1026,9 @@ async function act(spec,el){
     case 'ytclear':state.ytApiKey='';save();ytState={key:'',status:'idle',results:[]};ytCache.clear();syncTracks();ytSettings();if(route()==='search')paintMain();message('Search API key removed');break;
     case 'ytlink':await playYTLink(id);break;
     case 'ytlinksave':await saveYTLink(id);break;
-    case 'spadd':{
-      if(!id){
-        if(!(state.spAuth&&state.spAuth.access)&&!spServer){spSettings();break}
-        search='';go('search');setTimeout(()=>{(mobile()?$('qmobile'):$('query'))?.focus()},60);break;
-      }
-      const tr=track(id);if(tr&&tr.sp){await saveSPTrack(tr);message('Added to your Spotify library')}break;
-    }
-    case 'spforget':await removeSPTrack(id);break;
-    case 'spcopy':{
-      const tr=track(id),url=tr&&tr.sp?'https://open.spotify.com/track/'+tr.sp:'';
-      if(url){try{await navigator.clipboard.writeText(url);message('Spotify link copied')}catch{modal('Spotify link','<input readonly value="'+h(url)+'">')}}
-      break;
-    }
-    case 'spsettings':spSettings();break;
-    case 'spconnect':await spLogin();break;
-    case 'spdisconnect':
-      spResetPlayer();state.spAuth=null;save();spCache.clear();spSearchState={key:'',status:'idle',results:[]};syncTracks();
-      spSettings();message('Disconnected from Spotify');if(route()==='search')paintMain();break;
-    case 'spcopyuri':{
-      try{await navigator.clipboard.writeText(spRedirectUri());const ok=$('spcopyok');if(ok)ok.textContent='Copied'}catch{const ok=$('spcopyok');if(ok)ok.textContent='Select and copy manually'}
-      break;
-    }
-    case 'spurl':await importSpotifyLink(id);break;
     case 'install':
       if(installPrompt){installPrompt.prompt();installPrompt=null}
       else modal('Install Music','<h3>iPhone and iPad</h3><p>Open Music in Safari. Tap Share, then Add to Home Screen.</p><h3>Android and Windows</h3><p>Open the hosted app in Chrome or Edge and choose Install Music or Add to Home screen from the browser menu.</p><p>Already using a standalone app? You’re ready to listen.</p>');break;
-    case 'new':modal('What’s new',option('open:a15','disc-3','Live at Sunset · Signal Club')+option('open:show','podcast','Inside the Mix · 2 episodes')+option('open:book','book-open','The Last Ferry · 2 chapters'));break;
     case 'keys':modal('Keyboard shortcuts','<p>Space　Play or pause</p><p>← / →　Seek 10 seconds</p><p>Shift + ← / →　Previous or next</p><p>M　Mute</p><p>Ctrl + K　Search</p><p>Escape　Close player or queue</p>');break;
   }
   save();
@@ -1465,16 +1049,24 @@ async function localLibrary(){
       open.onsuccess=()=>resolve(open.result);open.onerror=()=>reject(open.error);
     });
     locals=await useStore('readonly',s=>s.getAll());
-  }catch{message('Local imports need browser storage. Demo mode is available.')}
+  }catch{message('Local imports need browser storage.')}
+  locals=locals.filter(t=>t&&t.blob).map(t=>({...t,type:'Music',album:t.album||'Local Files'}));
   syncTracks();
+  // Keep saved ids that still exist in the new catalog or the local library.
+  const validCollection=id=>!!collection(id);
+  state.likes=clean(state.likes);state.recent=clean(state.recent);state.hidden=clean(state.hidden);
+  state.omitted=values(state.omitted.filter(validCollection));
   state.queue=clean(state.queue);state.past=clean(state.past);
-  if(!track(state.id)){state.id='t17';state.position=0}
+  state.saved=values(state.saved.filter(validCollection));state.pins=values(state.pins.filter(validCollection));
+  state.custom=state.custom.filter(p=>p&&p.id&&Array.isArray(p.ids)).map(p=>({...p,ids:clean(p.ids)}));
+  if(!track(state.id)){state.id=catalog[0].id;state.position=0}
+  if(state.source&&!isSong(state.source)&&!collection(state.source))state.source='p0';
   if(!saved.id)state.queue=collection('p0').ids.slice(1);
   navigate();
 }
 async function removeFile(id){
   await useStore('readwrite',s=>s.delete(id));
-  if(state.id===id)select('t17',[],'p0',false,false);
+  if(state.id===id)select(catalog[0].id,[],'p0',false,false);
   locals=locals.filter(t=>t.id!==id);syncTracks();
   for(const k of ['likes','queue','past','recent','hidden'])state[k]=exclude(state[k],id);
   for(const p of state.custom)p.ids=exclude(p.ids,id);
@@ -1490,7 +1082,7 @@ function getDuration(file){
   });
 }
 $('files').onchange=async e=>{
-  const type=e.target.dataset.kind,files=[...e.target.files];
+  const files=[...e.target.files];
   e.target.value='';if(!files.length)return;
   let added=0;const imported=[];
   for(const blob of files){
@@ -1499,10 +1091,10 @@ $('files').onchange=async e=>{
     if(parts.length>1&&/^\d{1,3}[.)]?$/.test(parts[0]))parts=parts.slice(1); // drop leading track numbers
     const name=parts.length>1?parts.slice(1).join(' - '):(parts[0]||'Local audio');
     const artist=parts.length>1?parts[0]:'Local artist';
-    const t={id:'f'+uid(),local:true,name,artist,album:'Local Files',genre:type==='Music'?'Local':type,art:-2,blob,duration,type};
+    const t={id:'f'+uid(),local:true,name,artist,album:'Local Files',genre:'Local',blob,duration,type:'Music'};
     try{await useStore('readwrite',s=>s.put(t));locals.unshift(t);syncTracks();imported.push(t);added++}catch{message('Storage full or unavailable');break}
   }
-  if(added){go('files');render();message('Imported '+added+' of '+files.length+' files — full songs play from this device')}
+  if(added){go('files');render();message('Imported '+added+' of '+files.length+' files')}
   else message('Imported 0 of '+files.length+' files');
   // Enrich local files in the background with artwork and metadata from the iTunes Search API.
   // Audio always stays the imported file; one request at a time to respect iTunes rate limits.
@@ -1594,11 +1186,6 @@ if('serviceWorker' in navigator&&['https:','http:'].includes(location.protocol)&
   navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(()=>message('Offline cache unavailable'));
 }
 if(/^https?:$/.test(location.protocol)&&location.hostname!=='music.invalid'&&!location.hostname.endsWith('.github.io')&&location.hostname!=='github.io'){
-  fetch('/api/spotify/status').then(r=>r.ok?r.json():null).then(d=>{
-    if(!d||!d.configured)return;
-    spServer=true;
-    if(route()==='search'&&spSearchState.status==='need_auth'){spSearchState={key:'',status:'idle',results:[]};paintMain()}
-  }).catch(()=>{});
   fetch('/api/youtube/status').then(r=>r.ok?r.json():null).then(d=>{
     if(!d||!d.configured)return;
     ytServer=true;
@@ -1606,7 +1193,6 @@ if(/^https?:$/.test(location.protocol)&&location.hostname!=='music.invalid'&&!lo
   }).catch(()=>{});
 }
 async function boot(){
-  await finishSpotifyLogin();
   await localLibrary();
 }
 boot();

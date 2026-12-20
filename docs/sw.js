@@ -1,7 +1,7 @@
 importScripts('policy.js');
 const scope=new URL(self.registration.scope);
 const prefix='Music:'+scope.pathname+':';
-const version=prefix+'1.5.3';
+const version=prefix+'1.6.0';
 self.addEventListener('install',event=>event.waitUntil((async()=>{
   const cache=await caches.open(version);
   // Bypass the HTTP cache for every file so a new worker never stores stale copies of the app.
@@ -15,16 +15,16 @@ self.addEventListener('activate',event=>event.waitUntil((async()=>{
 self.addEventListener('fetch',event=>{
   const req=event.request,url=new URL(req.url);
   if(!/^https?:$/.test(url.protocol))return;
-  // Spotify's and YouTube's official SDK, API, accounts, image and media hosts (plus the public
-  // Piped/Invidious mirrors used for keyless search metadata) are passed straight to the
+  // YouTube's official API, image and IFrame Player hosts, Apple's iTunes metadata hosts and
+  // the public Piped/Invidious mirrors used for keyless search are passed straight to the
   // network. They are never cached and never rewritten.
   if(externalAsset(url)){
     event.respondWith((async()=>{try{return await fetch(req)}catch{return new Response(null,{status:503})}})());
     return;
   }
-  // Optional self-hosted Spotify/YouTube proxy endpoints live beside the app (server.cjs) and
-  // are passed to the network when present; on static hosts they simply 404.
-  const relay=req.method==='GET'&&url.origin===scope.origin&&url.pathname.startsWith(scope.pathname+'api/')&&/^api\/(?:spotify\/(?:status|search|track)|youtube\/(?:status|search))$/.test(url.pathname.slice(scope.pathname.length));
+  // Optional self-hosted YouTube search endpoints live beside the app (server.cjs) and are
+  // passed to the network when present; on static hosts they simply 404.
+  const relay=req.method==='GET'&&url.origin===scope.origin&&url.pathname.startsWith(scope.pathname+'api/')&&/^api\/youtube\/(?:status|search)$/.test(url.pathname.slice(scope.pathname.length));
   if(relay){
     event.respondWith((async()=>{try{return await fetch(req)}catch{return new Response(null,{status:503})}})());
     return;
