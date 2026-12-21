@@ -476,8 +476,11 @@ const shuffled=list=>{
 };
 // Visible and local signals only. A rotating, deterministic tie-break keeps the feed stable for the day.
 function recommend(tracks,prefs,anchor,offset=0,period=1){
-  const genre={},artist={};
+  const genre={},artist={},favGenre={};
   const likes=prefs.likes||[],plays=prefs.plays||{},hidden=prefs.hidden||[],saved=prefs.saved||[],recent=prefs.recent||[];
+  // Artists picked during onboarding (and editable in Settings) are the strongest taste signal.
+  const favorites=Array.isArray(prefs.favorites)?prefs.favorites:[];
+  const favArtist=new Set(favorites);
   function signal(t,n){
     if(!t)return;
     genre[t.genre]=(genre[t.genre]||0)+n;
@@ -488,12 +491,19 @@ function recommend(tracks,prefs,anchor,offset=0,period=1){
   for(const id of likes)signal(byId.get(id),3);
   for(const [id,count] of Object.entries(plays))signal(byId.get(id),Math.min(4,count*.8));
   for(const id of hidden)signal(byId.get(id),-3);
+  for(const t of tracks){
+    if(!favArtist.has(t.artistId))continue;
+    favGenre[t.genre]=(favGenre[t.genre]||0)+0.5;
+    signal(t,0.35);
+  }
   const day=Math.floor(Date.now()/(86400000*period));
   function score(t){
     const sameArtist=anchor?((anchor.artistId&&t.artistId?anchor.artistId===t.artistId:anchor.artist===t.artist)?13:0):0;
     const affinity=anchor?sameArtist+(anchor.genre===t.genre?10:0)+Math.max(0,4-Math.abs((anchor.bpm||100)-(t.bpm||100))/6):0;
-    const savedArtist=t.artistId&&saved.includes(t.artistId)?2:0;
-    return affinity+Math.min(7,genre[t.genre]||0)+Math.min(6,artist[t.artistId||t.artist]||0)+savedArtist-(recent.slice(0,4).includes(t.id)?2:0)+Math.sin((day+7*offset+1)*(t.seed||t.name.length))*2;
+    const favArtistBoost=t.artistId&&favArtist.has(t.artistId)?11:0;
+    const favGenreBoost=Math.min(4.5,favGenre[t.genre]||0);
+    const savedArtist=t.artistId&&saved.includes(t.artistId)&&!favArtist.has(t.artistId)?2:0;
+    return affinity+favArtistBoost+favGenreBoost+Math.min(7,genre[t.genre]||0)+Math.min(6,artist[t.artistId||t.artist]||0)+savedArtist-(recent.slice(0,4).includes(t.id)?2:0)+Math.sin((day+7*offset+1)*(t.seed||t.name.length))*2;
   }
   return tracks.filter(t=>t.type==='Music'&&!hidden.includes(t.id)&&t.id!==(anchor&&anchor.id))
     .map(t=>[t.id,score(t)]).sort((a,b)=>b[1]-a[1]).map(pair=>pair[0]);

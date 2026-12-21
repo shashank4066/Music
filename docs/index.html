@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#000000">
   <meta name="color-scheme" content="dark">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="description" content="Play real songs for free (no API key needed), import your own files, and discover personal mixes.">
@@ -39,7 +40,9 @@
   <nav id="mobile" aria-label="Main navigation"></nav>
   <div id="ytbox" hidden><div id="ytplayer"></div></div>
   <section id="expanded" hidden></section>
-  <div id="toasts" role="status"></div>
+  <div id="auth" class="auth" hidden></div>
+  <div id="taste" class="taste" hidden></div>
+  <div id="toasts" role="status" aria-live="polite"></div>
   <dialog id="dialog"></dialog>
   <input type="file" id="files" accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac,.aac,.opus" multiple hidden>
   <audio id="audio" preload="metadata"></audio>
