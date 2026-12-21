@@ -937,6 +937,8 @@ async function ytEnsurePlayer(){
         events:{
           onReady:()=>{
             clearTimeout(timer);ytPlayer=player;ytReady=true;
+            // The shield above the iframe owns all pointer and focus input, so the player chrome stays hidden.
+            try{const fr=player.getIframe&&player.getIframe();if(fr){fr.setAttribute('tabindex','-1');fr.setAttribute('aria-hidden','true')}}catch{}
             applyVolume();
             try{ytPlayer.setPlaybackRate(state.speed)}catch{}
             resolve(player);

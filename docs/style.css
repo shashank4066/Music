@@ -182,7 +182,12 @@ dialog form{text-align:right}
 #ytbox{position:fixed;left:12px;bottom:92px;width:224px;height:126px;z-index:5;border-radius:8px;overflow:hidden;background:#000;box-shadow:0 10px 30px #000c}
 #ytbox[hidden]{display:none}
 #ytbox.audio-only{left:-10000px!important;right:auto!important;top:auto!important;bottom:0!important;opacity:0;pointer-events:none;box-shadow:none}
-#ytbox iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+#ytbox iframe{position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none!important}
+/* Transparent shield above the embedded player: the iframe never receives pointer events, so its own
+   hover chrome (brand mark, title bar, share/watch-later buttons) never appears. Clicks toggle playback. */
+.ytshield{position:absolute;inset:0;z-index:2;cursor:pointer;overflow:hidden;border-radius:inherit;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+.ytshield:active{background:#ffffff0d}
+.ytshield:focus-visible{outline:2px solid var(--green);outline-offset:-2px}
 #ytbox.big{z-index:10;border-radius:10px}
 .ytph{width:min(100%,calc(52vh * 16 / 9),calc(52dvh * 16 / 9));aspect-ratio:16/9;margin:auto;border-radius:8px;background:#000}
 .hint{display:flex;flex-direction:column;align-items:flex-start;background:#191919;border:1px solid #ffffff10;border-radius:9px;padding:15px 17px;margin:10px 0 16px;color:var(--muted);font-size:14px}

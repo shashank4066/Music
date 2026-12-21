@@ -117,7 +117,7 @@ test('A cold service worker caches the complete app and serves it without a netw
   assert.equal((await read('api/youtube/../../secrets')).status,403);
   assert.equal((await read('api/other')).status,403);
   assert.equal((await read('sans.woff2',{Range:'bytes=12-20'})).status,206);
-  assert.equal(source('sw.js').includes("prefix+'1.7.0'"),true);
+  assert.equal(source('sw.js').includes("prefix+'1.8.0'"),true);
 });
 
 test('iTunes helpers normalize preview clips and search URLs',()=>{
@@ -355,6 +355,13 @@ test('App shell wires real modules, hidden-by-default video and a strict CSP',()
   assert.ok(app.includes('id="ytph"'));
   assert.ok(css.includes('#ytbox.audio-only'));
   assert.ok(css.includes('#ytbox[hidden]{display:none}'));
+  // The embedded player never receives pointer events, and a shield over it swallows hover chrome
+  // (brand mark, title, watch-later and share links) while clicking the video toggles playback.
+  assert.ok(html.includes('id="ytshield"')&&html.includes('class="ytshield"')&&html.includes('data-do="toggle"'));
+  assert.ok(css.includes('#ytbox iframe{')&&css.includes('pointer-events:none')&&css.includes('.ytshield{position:absolute;inset:0;z-index:2'));
+  assert.ok(app.includes("fr.setAttribute('tabindex','-1')")&&app.includes("fr.setAttribute('aria-hidden','true')"));
+  // The player embed itself is configured without its own controls or keyboard handling.
+  assert.ok(app.includes('controls:0')&&app.includes('disablekb:1')&&app.includes('iv_load_policy:3')&&app.includes('playsinline:1'));
   // The online search section has no visible heading, and no user-facing copy mentions YouTube.
   assert.ok(!app.includes('YouTube Â· Full songs')&&!app.includes('ytbadge')&&!app.includes('<h2>YouTube'));
   assert.ok(!app.includes("'YouTube'")&&!app.includes('"YouTube"')&&!app.includes('`YouTube'));
@@ -387,7 +394,7 @@ test('shareBase falls back to lofimusic.in for local/native hosts and preserves 
   const html=source('index.html');
   assert.ok(html.includes('<link rel="canonical" href="https://lofimusic.in/">'));
   assert.ok(html.includes('<meta property="og:url" content="https://lofimusic.in/">'));
-  assert.ok(source('sw.js').includes("prefix+'1.7.0'"));
+  assert.ok(source('sw.js').includes("prefix+'1.8.0'"));
 });
 
 test('Search hides the empty-library banner while searching or when online results exist',()=>{
