@@ -117,7 +117,7 @@ test('A cold service worker caches the complete app and serves it without a netw
   assert.equal((await read('api/youtube/../../secrets')).status,403);
   assert.equal((await read('api/other')).status,403);
   assert.equal((await read('sans.woff2',{Range:'bytes=12-20'})).status,206);
-  assert.equal(source('sw.js').includes("prefix+'1.8.0'"),true);
+  assert.equal(source('sw.js').includes("prefix+'1.9.0'"),true);
 });
 
 test('iTunes helpers normalize preview clips and search URLs',()=>{
@@ -394,7 +394,42 @@ test('shareBase falls back to lofimusic.in for local/native hosts and preserves 
   const html=source('index.html');
   assert.ok(html.includes('<link rel="canonical" href="https://lofimusic.in/">'));
   assert.ok(html.includes('<meta property="og:url" content="https://lofimusic.in/">'));
-  assert.ok(source('sw.js').includes("prefix+'1.8.0'"));
+  assert.ok(source('sw.js').includes("prefix+'1.9.0'"));
+});
+
+test('Mobile background interruptions resume online songs from the saved spot',()=>{
+  const app=source('app.js');
+  // Hidden phone tabs stop the official embedded player; the app remembers intent and position.
+  assert.ok(app.includes('let ytBgPaused=false,ytResumePos=0,ytLastPos=0'));
+  assert.ok(app.includes("if(ytBgPaused)return ytResumePos||0"));
+  assert.ok(app.includes("if(document.hidden&&ytWantPlay){"));
+  assert.ok(app.includes("if(resumeAt>0.5){try{player.seekTo(resumeAt,true)}catch{}}"));
+  assert.ok(app.includes("document.addEventListener('visibilitychange',onVisibilityChange)"));
+  assert.ok(app.includes("window.addEventListener('pageshow',onVisibilityChange)"));
+  assert.ok(app.includes("window.addEventListener('focus',onVisibilityChange)"));
+  assert.ok(app.includes("if(document.hidden||!ytActive||ytLoadedFor!==state.id||!ytPaused||!ytWantPlay)return;"));
+  // A user pause clears the intent to play, so returning to the tab does not restart the song.
+  assert.ok(app.includes("ytPaused=true;ytWantPlay=false;ytPos=ytTime();ytAt=Date.now();ytLastPos=ytPos;ytBgPaused=false;ytResumePos=0;"));
+  // The saved live position survives the zero the player reports after a mobile background stop.
+  const match=app.match(/function ytTime\(\)\{[\s\S]*?\n\}\nfunction ytResumePoint\(\)\{[\s\S]*?\n\}/);
+  assert.ok(match,'ytTime and ytResumePoint found');
+  const ctx={ytActive:true,ytBgPaused:true,ytResumePos:12.5,ytLastPos:12.3,ytPlayer:null,ytReady:false,ytPaused:true,ytPos:0,ytAt:0,ytDuration:0,document:{hidden:true},now:()=>({duration:200}),Date,Math,Number,Infinity};
+  vm.runInNewContext(match[0],ctx);
+  assert.equal(vm.runInNewContext('ytTime()',ctx),12.5);
+  assert.equal(vm.runInNewContext('ytResumePoint()',ctx),12.5);
+  // While hidden, a player that has reset to zero must not overwrite the saved position.
+  Object.assign(ctx,{ytBgPaused:false,ytPlayer:{getCurrentTime:()=>0},ytReady:true});
+  assert.equal(vm.runInNewContext('ytTime()',ctx),0);
+  assert.equal(vm.runInNewContext('ytResumePoint()',ctx),12.5);
+  // Once visible again, the player's own (restored) time is authoritative.
+  ctx.document={hidden:false};ctx.ytPlayer={getCurrentTime:()=>30.25};
+  assert.equal(vm.runInNewContext('ytResumePoint()',ctx),30.25);
+  // Media controls mirror the embedded player and expose a scrub position.
+  assert.ok(app.includes("navigator.mediaSession.playbackState=isPaused()?'paused':'playing'"));
+  assert.ok(app.includes('navigator.mediaSession.setPositionState({duration:d,playbackRate:state.speed||1,position:Math.min(d,Math.max(0,p))})'));
+  assert.ok(app.includes('seekbackward:d=>seek(mediaTime()-((d&&d.seekOffset)||10))'));
+  assert.ok(app.includes('seekforward:d=>seek(mediaTime()+((d&&d.seekOffset)||10))'));
+  assert.ok(app.includes('resumes from the same spot when you come back'));
 });
 
 test('Search hides the empty-library banner while searching or when online results exist',()=>{

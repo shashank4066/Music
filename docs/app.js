@@ -105,6 +105,10 @@ const ytErr=(code,text)=>{const e=Error(text||code);e.code=code;return e};
 const ytSaved=()=>Array.isArray(state.youtube)?state.youtube:[];
 let ytState={key:'',status:'idle',results:[]},ytCache=new Map(),ytDebounce=0,ytReqToken=0,ytPendingKey='',ytServer=false,ytExtra=[];
 let ytPlayer=null,ytApiPromise=null,ytPlayerPromise=null,ytReady=false,ytActive=false,ytLoadedFor='',ytPaused=true,ytPos=0,ytAt=0,ytDuration=0,ytAdvancing=false,ytWantPlay=false;
+// Background playback: mobile browsers stop the embedded player while the page is hidden.
+// Remember the spot (ytResumePos), the last live position (ytLastPos) and whether playback was
+// interrupted by backgrounding (ytBgPaused) so it can pick up again when the page is visible.
+let ytBgPaused=false,ytResumePos=0,ytLastPos=0,ytBgNotice=false,mediaPosAt=0;
 let trackMap=new Map();
 function syncTracks(){
   // Keep the currently playing track resolvable even after its search results change.
@@ -766,7 +770,7 @@ function ytSettings(){
       <p><b>4.</b> Paste the key here and save.</p>
     </div>
     <form id="ytkeyform"><input id="ytkey" aria-label="Search API key" placeholder="Optional: search API key" value="${h(state.ytApiKey||'')}" autocomplete="off" spellcheck="false"><button class="primary">Save</button></form>
-    <div class="dialogactions"><p class="note">Pasted video links work with or without a key. Online playback needs an internet connection; on phones, playback may pause when the screen locks.</p></div>`);
+    <div class="dialogactions"><p class="note">Pasted video links work with or without a key. Online playback needs an internet connection. Phone browsers pause online songs when the browser is in the background or the screen locks; Music resumes from the same spot when you come back.</p></div>`);
   $('ytkeyform').onsubmit=e=>{
     e.preventDefault();state.ytApiKey=$('ytkey').value.trim();save();
     ytState={key:'',status:'idle',results:[]};ytCache.clear();syncTracks();
@@ -871,6 +875,7 @@ function tick(){
   document.querySelectorAll('.elapsed').forEach(e=>e.textContent=fmt(time));
   document.querySelectorAll('.total').forEach(e=>e.textContent=fmt(length));
   document.querySelectorAll('.seek').forEach(e=>{e.value=Math.round(1000*time/length);e.style.setProperty('--pct',time/length*100+'%')});
+  syncMediaSession();
 }
 function render(){top();library();paintMain();playback()}
 function go(id){
@@ -893,7 +898,8 @@ function navigate(){
 window.addEventListener('hashchange',navigate);
 function persistPosition(){
   if(ytActive){
-    if(state.id===ytLoadedFor)state.position=ytTime();
+    // Keep the live spot instead of the zero the player reports after a mobile background stop.
+    if(state.id===ytLoadedFor)state.position=ytResumePoint();
     save();return;
   }
   if(!audio.getAttribute('src'))return;
@@ -904,10 +910,16 @@ function pauseMedia(){if(ytActive){ytPause();handlePause()}else audio.pause()}
 // ---- YouTube IFrame Player engine (official API: https://developers.google.com/youtube/iframe_api_reference) ----
 function ytTime(){
   if(!ytActive)return 0;
+  if(ytBgPaused)return ytResumePos||0;
   if(ytPlayer&&ytReady){
     try{const c=ytPlayer.getCurrentTime();if(Number.isFinite(c))return Math.max(0,c)}catch{}
   }
   return ytPaused?ytPos:Math.min(ytDuration||now().duration||Infinity,ytPos+Math.max(0,Date.now()-ytAt)/1000);
+}
+function ytResumePoint(){
+  if(ytBgPaused)return ytResumePos||0;
+  const cur=ytTime();
+  return document.hidden&&ytResumePos>0.25&&cur<0.25?ytResumePos:cur;
 }
 function ytLoadApi(){
   if(window.YT&&window.YT.Player)return Promise.resolve(window.YT);
@@ -958,7 +970,7 @@ function onYTState(e){
   const s=e&&e.data;
   if(s===1){ // playing
     const wasPaused=ytPaused;
-    ytPaused=false;ytWantPlay=true;
+    ytPaused=false;ytWantPlay=true;ytBgPaused=false;ytResumePos=0;
     try{
       const d=ytPlayer.getDuration();
       if(d>0&&Math.abs((now().duration||0)-d)>1.5){
@@ -968,9 +980,19 @@ function onYTState(e){
     }catch{}
     if(wasPaused)handlePlay();else playback();
   }else if(s===2){ // paused
-    if(!ytPaused){ytPaused=true;handlePause()}
+    if(!ytPaused){
+      ytPaused=true;
+      // Hidden mobile pages have playback stopped by the embedded player. This is not a user
+      // pause (ytWantPlay stays true), so remember where we were and resume when visible again.
+      if(document.hidden&&ytWantPlay){
+        ytBgPaused=true;
+        const cur=ytTime(),pos=cur>0.25?cur:ytLastPos;
+        if(!(ytResumePos>0.25)||(pos>0.25&&Math.abs(pos-ytResumePos)>1.5))ytResumePos=pos;
+      }
+      handlePause();
+    }
   }else if(s===0){ // ended
-    ytPaused=true;ytWantPlay=false;
+    ytPaused=true;ytWantPlay=false;ytBgPaused=false;ytResumePos=0;
     ytAdvance();
   }
   tick();
@@ -991,20 +1013,22 @@ function ytAdvance(){
 }
 function ytPause(){
   if(!ytActive)return;
-  ytPaused=true;ytWantPlay=false;ytPos=ytTime();ytAt=Date.now();
+  ytPaused=true;ytWantPlay=false;ytPos=ytTime();ytAt=Date.now();ytLastPos=ytPos;ytBgPaused=false;ytResumePos=0;
   try{ytPlayer&&ytReady&&ytPlayer.pauseVideo()}catch{}
 }
 function ytSeek(sec){
   if(!ytActive)return;
   const dur=ytDuration||now().duration||0;
   const to=Math.max(0,dur?Math.min(dur,sec):sec);
-  ytPos=to;ytAt=Date.now();
+  ytPos=to;ytAt=Date.now();ytLastPos=to;ytResumePos=to;
   try{if(ytPlayer&&ytReady)ytPlayer.seekTo(to,true)}catch{}
   tick();
 }
 async function ytPlay(t){
   if(!ytActive||!t.yt)return;
   ytAdvancing=false;ytWantPlay=true;
+  // After a background stop the player has lost its place; seek back to it before resuming.
+  const resumeAt=ytBgPaused&&ytLoadedFor===t.id?ytResumePos||0:0;
   try{
     const player=await ytEnsurePlayer();
     if(!ytActive||now().id!==t.id||!ytWantPlay)return;
@@ -1013,7 +1037,10 @@ async function ytPlay(t){
       ytLoadedFor=t.id;
       if(start>1)player.loadVideoById({videoId:t.yt,startSeconds:start});
       else player.loadVideoById(t.yt);
-    }else player.playVideo();
+    }else{
+      if(resumeAt>0.5){try{player.seekTo(resumeAt,true)}catch{}}
+      player.playVideo();
+    }
   }catch(err){
     if(!ytActive)return;
     message('The player could not start. Check your connection and try again.');
@@ -1049,11 +1076,11 @@ function loadSong(){
   if(t.yt){
     // Online songs play inside the official iframe; it is hidden by default but keeps playing.
     audio.pause();audio.removeAttribute('src');try{audio.load()}catch{}
-    if(ytLoadedFor!==t.id){ytPaused=true;ytPos=0;ytAt=Date.now();ytDuration=t.duration||0;ytWantPlay=false}
+    if(ytLoadedFor!==t.id){ytPaused=true;ytPos=0;ytAt=Date.now();ytDuration=t.duration||0;ytWantPlay=false;ytBgPaused=false;ytResumePos=0;ytLastPos=0}
     ytActive=true;
     applyVolume();setMeta();syncYTBox();return;
   }
-  ytActive=false;ytLoadedFor='';ytWantPlay=false;
+  ytActive=false;ytLoadedFor='';ytWantPlay=false;ytBgPaused=false;ytResumePos=0;ytLastPos=0;
   try{ytPlayer&&ytReady&&ytPlayer.stopVideo()}catch{}
   trackUrl=URL.createObjectURL(t.blob);
   audio.src=trackUrl;
@@ -1131,12 +1158,47 @@ setInterval(()=>{
   if(!ytActive)return;
   tick();
   if(ytLoadedFor!==state.id||ytPaused||ytAdvancing)return;
+  try{const c=ytPlayer&&ytReady?ytPlayer.getCurrentTime():NaN;if(Number.isFinite(c)&&c>=0&&(c>0.05||ytLastPos<1))ytLastPos=c}catch{}
   if(++ytTicks%12===0)persistPosition();
 },400);
 window.addEventListener('resize',()=>{if(ytActive)syncYTBox()});
 $('expanded').addEventListener('scroll',()=>{if(ytActive&&full)syncYTBox()});
 window.addEventListener('pagehide',persistPosition);
-if('mediaSession' in navigator)for(const [key,fn] of Object.entries({play:resume,pause:()=>pauseMedia(),nexttrack:()=>next(),previoustrack:previous,seekto:d=>seek(d.seekTime)})){
+// Online songs in the embedded player are stopped by the browser while a phone tab is in the
+// background. Keep the intended play state and pick up from the saved second when the page is
+// visible again, so returning to the browser continues the song automatically.
+function onVisibilityChange(){
+  if(document.hidden){
+    if(ytActive&&ytLoadedFor===state.id&&!ytPaused){
+      const cur=ytTime(),pos=cur>0.25?cur:ytLastPos;
+      if(pos>0.25||!ytResumePos)ytResumePos=Math.max(0,pos);
+    }
+    return;
+  }
+  if(ytActive&&ytLoadedFor===state.id&&ytPaused&&ytWantPlay){
+    setTimeout(()=>{
+      if(document.hidden||!ytActive||ytLoadedFor!==state.id||!ytPaused||!ytWantPlay)return;
+      if(!ytBgNotice){ytBgNotice=true;message('Your browser pauses online songs in the background - resuming where you left off')}
+      ytPlay(now());playback();
+    },120);
+  }
+}
+document.addEventListener('visibilitychange',onVisibilityChange);
+window.addEventListener('pageshow',onVisibilityChange);
+window.addEventListener('focus',onVisibilityChange);
+// Keep the OS media controls in sync with the embedded player, including its playback position.
+function syncMediaSession(){
+  if(!('mediaSession' in navigator))return;
+  try{navigator.mediaSession.playbackState=isPaused()?'paused':'playing'}catch{}
+  const stamp=Date.now();
+  if(stamp-mediaPosAt<800)return;
+  mediaPosAt=stamp;
+  try{
+    const d=mediaDuration(),p=mediaTime();
+    if(Number.isFinite(d)&&d>0&&Number.isFinite(p))navigator.mediaSession.setPositionState({duration:d,playbackRate:state.speed||1,position:Math.min(d,Math.max(0,p))});
+  }catch{}
+}
+if('mediaSession' in navigator)for(const [key,fn] of Object.entries({play:resume,pause:()=>pauseMedia(),nexttrack:()=>next(),previoustrack:previous,seekto:d=>seek(d.seekTime),seekbackward:d=>seek(mediaTime()-((d&&d.seekOffset)||10)),seekforward:d=>seek(mediaTime()+((d&&d.seekOffset)||10))})){
   try{navigator.mediaSession.setActionHandler(key,fn)}catch{}
 }
 function modal(title,content){
