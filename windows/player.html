@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Music Player</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+  #yt { position: absolute; inset: 0; width: 100%; height: 100%; background: #000; }
+  #yt iframe { position: absolute; inset: 0; width: 100% !important; height: 100% !important; border: 0; }
+</style>
+</head>
+<body>
+<div id="yt"></div>
+<audio id="audio" preload="auto"></audio>
+<script>
+// Hidden playback engine for the native Windows app.
+// Online songs play through the official YouTube IFrame Player API only.
+// Local files stream from the app through https://music-stream.local/local/<token>.
+(function () {
+  'use strict';
+  const post = (m) => { try { window.chrome.webview.postMessage(JSON.stringify(m)); } catch (e) { } };
+  const audio = document.getElementById('audio');
+  let apiPosted = false, player = null, ytReady = false, loadedFor = '', ytState = -1, ytEndedSent = false;
+  let queued = [];
+
+  function flush() {
+    const list = queued; queued = [];
+    for (const cmd of list) run(cmd);
+  }
+  function queue(cmd) {
+    if (cmd.cmd === 'ytPlay') queued = queued.filter(c => c.cmd !== 'ytPlay');
+    queued.push(cmd);
+  }
+
+  function ytTime() {
+    try {
+      if (player && ytReady) { const c = player.getCurrentTime(); if (Number.isFinite(c)) return Math.max(0, c); }
+    } catch (e) { }
+    return 0;
+  }
+  function ytDur() {
+    try {
+      if (player && ytReady) { const d = player.getDuration(); if (Number.isFinite(d) && d > 0) return d; }
+    } catch (e) { }
+    return 0;
+  }
+
+  function createPlayer() {
+    if (player || !(window.YT && window.YT.Player)) return;
+    try {
+      player = new YT.Player('yt', {
+        width: '100%', height: '100%',
+        playerVars: { autoplay: 0, controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3, modestbranding: 1, playsinline: 1, rel: 0, enablejsapi: 1, origin: location.origin },
+        events: {
+          onReady: function () {
+            ytReady = true;
+            post({ type: 'ready' });
+            flush();
+          },
+          onStateChange: function (e) {
+            const s = e && e.data;
+            ytState = s;
+            if (s === 1) ytEndedSent = false;
+            post({ type: 'ytState', state: s, videoId: loadedFor, time: ytTime(), dur: ytDur() });
+            if (s === 0 && !ytEndedSent) { ytEndedSent = true; post({ type: 'ytEnded', videoId: loadedFor }); }
+          },
+          onError: function (e) {
+            post({ type: 'ytError', code: e && e.data, videoId: loadedFor });
+          }
+        }
+      });
+    } catch (e) {
+      post({ type: 'ytError', code: -1, videoId: loadedFor, message: String((e && e.message) || e) });
+    }
+  }
+
+  function startApi() {
+    if (apiPosted) return;
+    if (!(window.YT && window.YT.Player)) return;
+    apiPosted = true;
+    post({ type: 'api' });
+    createPlayer();
+  }
+  window.onYouTubeIframeAPIReady = startApi;
+  (function loadApi() {
+    if (window.YT && window.YT.Player) { startApi(); return; }
+    if (!document.querySelector('script[data-yt-api]')) {
+      const s = document.createElement('script');
+      s.src = 'https://www.youtube.com/iframe_api';
+      s.async = true;
+      s.dataset.ytApi = '1';
+      s.onerror = function () { post({ type: 'apiError' }); };
+      document.head.appendChild(s);
+    }
+    const timer = setInterval(function () {
+      if (window.YT && window.YT.Player) startApi();
+      if (apiPosted && !player) createPlayer();
+    }, 120);
+    setTimeout(function () { clearInterval(timer); }, 120000);
+  })();
+
+  function clearAudio(keepSource) {
+    try {
+      audio.dataset.token = '';
+      if (!keepSource) {
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+      }
+    } catch (e) { }
+  }
+
+  function run(cmd) {
+    if (!cmd || !cmd.cmd) return;
+    switch (cmd.cmd) {
+      case 'ytPlay': {
+        clearAudio(false);
+        const id = String(cmd.videoId || ''), start = Number(cmd.start) || 0, autoplay = cmd.autoplay !== false;
+        if (!player || !ytReady) { queue(cmd); return; }
+        if (loadedFor !== id) {
+          loadedFor = id; ytEndedSent = false; ytState = -1;
+          try {
+            if (autoplay) {
+              if (start > 0.5) player.loadVideoById({ videoId: id, startSeconds: start });
+              else player.loadVideoById(id);
+            } else {
+              if (start > 0.5) player.cueVideoById({ videoId: id, startSeconds: start });
+              else player.cueVideoById(id);
+            }
+          } catch (e) { post({ type: 'ytError', code: -1, videoId: id, message: String((e && e.message) || e) }); }
+        } else {
+          if (start > 0.5) { try { player.seekTo(start, true); } catch (e) { } }
+          if (autoplay) { try { player.playVideo(); } catch (e) { } }
+          else { try { player.pauseVideo(); } catch (e) { } }
+        }
+        break;
+      }
+      case 'ytResume':
+        if (player && ytReady) { try { player.playVideo(); } catch (e) { } } else queue(cmd);
+        break;
+      case 'ytPause':
+        if (player && ytReady) { try { player.pauseVideo(); } catch (e) { } }
+        break;
+      case 'ytSeek':
+        if (player && ytReady) { try { player.seekTo(Math.max(0, Number(cmd.seconds) || 0), true); } catch (e) { } }
+        break;
+      case 'ytVolume':
+        if (player && ytReady) { try { player.setVolume(Math.max(0, Math.min(100, Math.round((Number(cmd.volume) || 0) * 100)))); } catch (e) { } }
+        break;
+      case 'ytRate':
+        if (player && ytReady) { try { player.setPlaybackRate(Math.max(0.25, Math.min(4, Number(cmd.rate) || 1))); } catch (e) { } }
+        break;
+      case 'ytStop':
+        if (player && ytReady) { try { player.stopVideo(); } catch (e) { } }
+        if (!queued.some(c => c.cmd === 'ytPlay')) loadedFor = '';
+        break;
+      case 'localPlay': {
+        if (player && ytReady) { try { player.pauseVideo(); player.stopVideo(); } catch (e) { } }
+        if (!queued.some(c => c.cmd === 'ytPlay')) loadedFor = '';
+        clearAudio(false);
+        const token = String(cmd.token || ''), start = Number(cmd.start) || 0, autoplay = cmd.autoplay !== false;
+        audio.dataset.token = token;
+        audio.volume = cmd.volume === undefined ? 0.7 : Math.max(0, Math.min(1, Number(cmd.volume) || 0));
+        audio.playbackRate = Math.max(0.25, Math.min(4, Number(cmd.rate) || 1));
+        if (start > 0.05) {
+          const applyStart = function () { try { audio.currentTime = start; } catch (e) { } };
+          audio.addEventListener('loadedmetadata', applyStart, { once: true });
+        }
+        audio.src = 'https://music-stream.local/local/' + encodeURIComponent(token);
+        try { audio.load(); } catch (e) { }
+        if (autoplay) {
+          const p = audio.play();
+          if (p && p.catch) p.catch(function (e) { post({ type: 'localError', token: token, message: String((e && e.message) || e) }); });
+        }
+        break;
+      }
+      case 'localPause': try { audio.pause(); } catch (e) { } break;
+      case 'localResume': {
+        const p = audio.play();
+        if (p && p.catch) p.catch(function (e) { post({ type: 'localError', token: audio.dataset.token || '', message: String((e && e.message) || e) }); });
+        break;
+      }
+      case 'localSeek': try { audio.currentTime = Math.max(0, Number(cmd.seconds) || 0); } catch (e) { } break;
+      case 'localVolume': audio.volume = Math.max(0, Math.min(1, Number(cmd.volume) || 0)); break;
+      case 'localRate': try { audio.playbackRate = Math.max(0.25, Math.min(4, Number(cmd.rate) || 1)); } catch (e) { } break;
+      case 'localStop': clearAudio(false); break;
+    }
+  }
+
+  function localEvent(state) {
+    post({
+      type: 'localState', state: state, token: audio.dataset.token || '',
+      time: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+      dur: Number.isFinite(audio.duration) ? audio.duration : 0
+    });
+  }
+  audio.addEventListener('play', function () { localEvent('play'); });
+  audio.addEventListener('playing', function () { localEvent('playing'); });
+  // When a track reaches its natural end, Chromium fires "pause" just before "ended".
+  // Don't report that pause as a user pause (the host would cancel the pending "ended").
+  audio.addEventListener('pause', function () { if (audio.ended) return; localEvent('pause'); });
+  audio.addEventListener('ended', function () { localEvent('ended'); });
+  audio.addEventListener('loadedmetadata', function () { localEvent('meta'); });
+  audio.addEventListener('durationchange', function () { localEvent('meta'); });
+  audio.addEventListener('error', function () {
+    const token = audio.dataset.token || '';
+    if (!token) return;
+    post({ type: 'localError', token: token, message: 'This file could not be played.' });
+  });
+
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.addEventListener('message', function (e) {
+      let data = e.data;
+      if (typeof data === 'string') { try { data = JSON.parse(data); } catch (err) { return; } }
+      run(data);
+    });
+  }
+
+  window.MusicPlayer = {
+    snapshot: function () {
+      return JSON.stringify({
+        yt: { ready: ytReady, state: ytState, time: ytTime(), dur: ytDur(), loadedFor: loadedFor },
+        local: {
+          active: !!audio.getAttribute('src'), paused: audio.paused,
+          time: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+          dur: Number.isFinite(audio.duration) ? audio.duration : 0,
+          ended: audio.ended, token: audio.dataset.token || ''
+        }
+      });
+    },
+    debug: function () { return JSON.stringify({ apiPosted: apiPosted, ytReady: ytReady, player: !!player, loadedFor: loadedFor, ytState: ytState, queued: queued.length }); }
+  };
+
+  post({ type: 'boot' });
+})();
+</script>
+</body>
+</html>
