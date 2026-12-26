@@ -5,7 +5,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="${1:-$root/build/linux}"
-version="2.2.0"
+version="2.3.0.${GITHUB_RUN_NUMBER:-0}"
 
 if pkg-config --exists webkit2gtk-4.1; then
   webkit="webkit2gtk-4.1"; deb_dep="libwebkit2gtk-4.1-0"
@@ -28,6 +28,8 @@ portable="$out/portable/Music-Linux-x64"
 mkdir -p "$portable/docs"
 install -m 755 "$out/Music" "$portable/Music"
 cp -r "$root/docs/." "$portable/docs/"
+install -m 644 "$root/linux/update.py" "$portable/update.py"
+echo "${GITHUB_RUN_NUMBER:-0}" > "$portable/build.txt"
 cat > "$portable/README.txt" <<'EOF'
 Music for Linux (x64)
 =====================
@@ -58,6 +60,7 @@ mkdir -p "$deb/DEBIAN" "$deb/usr/bin" "$deb/usr/share/music/docs" \
   "$deb/usr/share/icons/hicolor/192x192/apps"
 install -m 755 "$out/Music" "$deb/usr/bin/music"
 cp -r "$root/docs/." "$deb/usr/share/music/docs/"
+cp "$portable/update.py" "$portable/build.txt" "$deb/usr/share/music/"
 install -m 644 "$root/docs/icon512.png" "$deb/usr/share/icons/hicolor/512x512/apps/music.png"
 install -m 644 "$root/docs/icon192.png" "$deb/usr/share/icons/hicolor/192x192/apps/music.png"
 cat > "$deb/usr/share/applications/music.desktop" <<'EOF'
@@ -79,7 +82,7 @@ Section: sound
 Priority: optional
 Architecture: amd64
 Installed-Size: $installed
-Depends: libgtk-3-0, $deb_dep (>= 2.40), libgstreamer1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good
+Depends: python3, ca-certificates, pkexec, libgtk-3-0, $deb_dep (>= 2.40), libgstreamer1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good
 Recommends: gstreamer1.0-libav, gstreamer1.0-pulseaudio
 Maintainer: shashank4066 <https://github.com/shashank4066>
 Homepage: https://github.com/shashank4066/Music

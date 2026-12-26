@@ -230,10 +230,6 @@ static void copy_docs(const char *dir) {
     snprintf(docs_dir, sizeof docs_dir, "%s", env);
     return;
   }
-  if (g_file_test("/usr/share/music/docs/index.html", G_FILE_TEST_EXISTS)) {
-    snprintf(docs_dir, sizeof docs_dir, "%s", "/usr/share/music/docs");
-    return;
-  }
   char exe[PATH_MAX];
   ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
   if (n > 0) {
@@ -244,6 +240,10 @@ static void copy_docs(const char *dir) {
       snprintf(docs_dir, sizeof docs_dir, "%s/docs", exe);
       if (g_file_test(docs_dir, G_FILE_TEST_IS_DIR)) return;
     }
+  }
+  if (g_file_test("/usr/share/music/docs/index.html", G_FILE_TEST_EXISTS)) {
+    snprintf(docs_dir, sizeof docs_dir, "%s", "/usr/share/music/docs");
+    return;
   }
   snprintf(docs_dir, sizeof docs_dir, "%s", dir);
 }
@@ -554,6 +554,56 @@ static void close_local(LocalPlayer *p) {
   g_ptr_array_unref(p->paths);
 }
 
+static GtkWidget *update_button;
+static gchar *update_script, *executable;
+static void check_updates(GtkButton *button, gpointer data);
+
+static void checked(GObject *proc, GAsyncResult *res, gpointer manual) {
+  gchar *output = NULL;
+  gboolean ok = g_subprocess_communicate_utf8_finish(G_SUBPROCESS(proc), res, &output, NULL, NULL)
+                && g_subprocess_get_successful(G_SUBPROCESS(proc));
+  g_object_unref(proc);
+  gtk_widget_set_sensitive(update_button, TRUE);
+  gtk_button_set_label(GTK_BUTTON(update_button), "Check for updates");
+  if (output) g_strstrip(output);
+  if (ok && output && g_str_has_suffix(output, "installed")) {
+    g_free(output);
+    execl(executable, executable, (char *)NULL);
+    gtk_button_set_label(GTK_BUTTON(update_button), "Restart Music to finish");
+    return;
+  }
+  gboolean available = ok && output && g_regex_match_simple("^[0-9]+$", output, 0, 0);
+  if (available || manual) {
+    GtkWidget *dialog = gtk_message_dialog_new(GTK_WINDOW(gtk_widget_get_toplevel(update_button)),
+        GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE, "%s",
+        available ? "A new version of Music is available." :
+        ok ? "Music is up to date." : "Update failed. Check your connection, permissions and Python 3 installation.");
+    if (available) {
+      gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog),
+        "Build %s will restart Music. The local queue will close. A system password may be required.", output);
+      gtk_dialog_add_button(GTK_DIALOG(dialog), "Update and restart", GTK_RESPONSE_ACCEPT);
+    }
+    gtk_dialog_add_button(GTK_DIALOG(dialog), available ? "Later" : "Close", GTK_RESPONSE_CANCEL);
+    gint answer = gtk_dialog_run(GTK_DIALOG(dialog));
+    gtk_widget_destroy(dialog);
+    if (answer == GTK_RESPONSE_ACCEPT) check_updates(GTK_BUTTON(update_button), output);
+  }
+  g_free(output);
+}
+
+static void check_updates(GtkButton *button, gpointer data) {
+  GSubprocess *proc = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE, NULL, "python3", "-I",
+                                        update_script, data ? (const char *)data : "check", NULL);
+  if (!proc) {
+    if (button) gtk_button_set_label(button, "Python 3 required");
+    return;
+  }
+  gtk_widget_set_sensitive(update_button, FALSE);
+  gtk_button_set_label(GTK_BUTTON(update_button), data ? "Updating…" : "Checking…");
+  g_subprocess_communicate_utf8_async(proc, NULL, NULL, checked, button ? GINT_TO_POINTER(1) : NULL);
+}
+
+
 int main(int argc, char **argv) {
   signal(SIGPIPE, SIG_IGN);
   gtk_init(&argc, &argv);
@@ -628,7 +678,15 @@ int main(int argc, char **argv) {
   char url[64];
   snprintf(url, sizeof url, "http://127.0.0.1:%d/index.html", port);
   webkit_web_view_load_uri(web, url);
+  executable = g_file_read_link("/proc/self/exe", NULL);
+  gchar *parent = g_path_get_dirname(executable);
+  update_script = g_build_filename(!strcmp(executable, "/usr/bin/music") ? "/usr/share/music" : parent, "update.py", NULL);
+  g_free(parent);
+  update_button = gtk_button_new_with_label("Check for updates");
+  gtk_header_bar_pack_end(GTK_HEADER_BAR(header), update_button);
+  g_signal_connect(update_button, "clicked", G_CALLBACK(check_updates), NULL);
   gtk_widget_show_all(window);
+  check_updates(NULL, NULL);
   gtk_main();
   close_local(&local);
   close(srv);
