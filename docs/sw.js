@@ -1,7 +1,7 @@
 importScripts('policy.js');
 const scope=new URL(self.registration.scope);
 const prefix='Music:'+scope.pathname+':';
-const version=prefix+'2.0.0';
+const version=prefix+'2.2.0';
 self.addEventListener('install',event=>event.waitUntil((async()=>{
   const cache=await caches.open(version);
   // Bypass the HTTP cache for every file so a new worker never stores stale copies of the app.
