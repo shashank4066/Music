@@ -4,15 +4,13 @@
 [hidden]{display:none!important}
 body{margin:0;height:100vh;height:100dvh;display:grid;grid-template-rows:64px minmax(0,1fr) 88px;overflow:hidden;min-width:300px;overscroll-behavior:none}
 button,input,textarea{font:inherit;color:inherit;border:0;background:none;padding:0}
-button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:650;transition:background-color .16s,color .15s,transform .18s}
-button:active{transform:scale(.97)}
+button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:650}
 button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid white;outline-offset:2px}
 input::placeholder{color:var(--muted)}
 svg{flex:none;vertical-align:middle}
 h1,h2,h3,h4,p{margin:0}h2{font-size:clamp(22px,1.8vw,28px);line-height:1.22;font-weight:820;letter-spacing:-.85px}h3{font-size:18px}h4{font-size:16px;margin:18px 0 10px}p{line-height:1.55;color:var(--muted);margin:10px 0 16px}
 .icon{height:34px;width:34px;border-radius:50%;flex:none;color:var(--muted);position:relative}
 .icon:hover,.install:hover,.libtools button:hover,.actions button:hover,.showall:hover,.white{color:white}
-.icon:hover,.install:hover,.outline:hover,.primary:hover{transform:scale(1.055)}
 .green{color:var(--green)!important}
 #top,.brand,.brand button,.find,.searchbox,.tools,.libhead,.libfilters,.libtools,.heading,.sidehead,.actions,.bigtitle,.bighead,.bigfoot,.controls,.progress,.utilities,.current,.info,.songtitle,.libitem,.tilelink{display:flex;align-items:center}
 #top{padding:0 17px 0 22px;justify-content:space-between;gap:12px;position:relative}
@@ -62,7 +60,6 @@ main.other{padding-top:24px}
 .tile .hoverplay{top:calc(50% - 19px);right:9px;width:38px;height:38px}
 .tile .hoverplay svg{width:20px}.cardmore{right:17px;top:17px;background:#000a;color:white}
 article:hover .hoverplay,article:focus-within .hoverplay,article:hover .cardmore,article:focus-within .cardmore{opacity:1;transform:translateY(0);pointer-events:auto}
-article:hover .hoverplay:hover{transform:scale(1.05)}
 .shelf{margin:0 0 26px}.heading{justify-content:space-between;gap:12px;margin-bottom:6px}
 .showall{font-weight:720;font-size:14px;align-self:flex-end;line-height:24px;flex:none}.showall:hover,.sidehead>button:not(.icon):hover,.albumname:hover{text-decoration:underline}
 .cards{--cols:5;display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));grid-template-rows:auto;grid-auto-rows:0;overflow:hidden;margin:0 -11px}
@@ -212,44 +209,82 @@ dialog form{text-align:right}
 }
 @media(max-width:760px){#ytbox{left:auto;right:8px;bottom:calc(136px + env(safe-area-inset-bottom));width:176px;height:99px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.loading svg{animation:none!important}}
-/* ---- Fluid motion, hover states and click feedback ---- */
-button{position:relative;overflow:hidden;transition:background-color .18s,color .16s,transform .18s cubic-bezier(.2,.8,.2,1),box-shadow .2s,border-color .2s,opacity .2s}
-button:active{transform:scale(.95)}
-.icon{transition:color .16s,background-color .16s,transform .18s cubic-bezier(.2,.8,.2,1)}
-.icon:hover{background:#ffffff14;transform:scale(1.08)}
-.icon:active{transform:scale(.88)}
-.ripple{position:absolute;z-index:0;border-radius:50%;background:currentColor;opacity:.16;pointer-events:none;transform:scale(0);animation:ripple .55s ease-out forwards}
-.card{transition:background-color .25s ease,transform .25s cubic-bezier(.2,.8,.2,1),box-shadow .25s}
-.card:hover{background:#1d1d1d;transform:translateY(-3px);box-shadow:0 12px 28px #0004}
-.card:active{transform:translateY(-1px) scale(.992)}
-.art>img{transition:transform .5s cubic-bezier(.2,.8,.2,1)}
-article:hover .art>img,.libitem:hover .art>img{transform:scale(1.06)}
-.tile:hover{transform:translateY(-2px);box-shadow:0 10px 22px #0005;background:#ffffff30}
-.tile:active{transform:scale(.985)}
-.disc{transition:transform .2s cubic-bezier(.2,1.3,.4,1),background-color .2s,box-shadow .2s}
-article:hover .hoverplay{transform:translateY(0) scale(1.02)}
-article:hover .hoverplay:hover{transform:translateY(0) scale(1.1)!important}
-.disc:hover{transform:scale(1.08)!important;box-shadow:0 8px 20px #0007}
-.disc:active{transform:scale(.94)!important}
-.libitem{transition:background-color .18s,transform .18s,color .18s}
-.libitem:hover{transform:translateX(2px)}
+/* Move the glyph on activation and keep each button's hit area stable. */
+button{position:relative;overflow:hidden;touch-action:manipulation;transition:background-color .15s,color .15s,box-shadow .16s,border-color .16s,opacity .15s,transform .16s ease-out}
+button:disabled,#desktopQueue button:disabled{opacity:.32;cursor:default;box-shadow:none}
+button:focus-visible,input[type=range]:focus-visible{outline:2px solid #b3ffd0;outline-offset:3px}
+:is(.cardlink,.tilelink,.libitem,.songtitle,.option):focus-visible{outline-offset:-2px;border-radius:7px}
+.song:focus-within,.libitem:focus-within{background-color:#ffffff10}
+.song.active{background-color:#1ed7600d}
+.song.active .num svg{animation:bars .95s ease-in-out infinite}
 .libitem.selected{box-shadow:inset 3px 0 0 var(--green)}
-.song{transition:background-color .18s,transform .18s}
-.song:hover{background:#ffffff12}
-.song.active .num svg{animation:bars .9s ease-in-out infinite}
-.option{transition:background-color .16s,transform .16s}
-.option:hover{transform:translateX(2px)}
-.primary{transition:transform .18s cubic-bezier(.2,.8,.2,1),background-color .18s,box-shadow .18s,opacity .2s}
-.primary:hover{transform:scale(1.035);box-shadow:0 8px 22px #0005}
-.primary:active{transform:scale(.96)}
+.card,.tile,.libitem,.song,.option{transition:background-color .16s,box-shadow .16s}
+.art>img{transition:transform .32s ease-out}
+.icon.green{color:var(--green)}
+.controls .playbutton{background:#fff;color:#090909;box-shadow:0 2px 8px #0003}
+.controls .playbutton[aria-label="Play"] svg{margin-left:2px}
+.controls .dot:after{bottom:1px}
+.controls .icon:not(.playbutton){height:38px;width:38px}
+.bigwrap .controls .icon:not(.playbutton){height:44px;width:44px}
+.controls .icon svg,.disc svg,.primary svg,.bigtitle .icon svg,#mobile svg{transition:transform .15s ease-out}
+@media(hover:hover) and (pointer:fine){
+  .icon:enabled:not(.disc,.playbutton):hover{background-color:#ffffff16}
+  .controls .playbutton:hover{background:#e1ffeb;box-shadow:0 0 0 4px #ffffff1c}
+  .disc:hover,.primary:enabled:hover{background:#3be477;box-shadow:0 6px 18px #0006}
+  .card:hover,.song:hover{background:#ffffff12}
+  .tile:hover{background:#ffffff30}
+  .option:hover{background:#ffffff15}
+  .icon.green:hover{color:#50ef88}
+}
+@media(prefers-reduced-motion:no-preference){
+  @media(hover:hover) and (pointer:fine){
+    :is(.controls,.bigtitle,.bigfoot,.utilities) .icon:enabled:hover svg,.disc:hover svg{transform:scale(1.075)}
+    article:hover .art>img,.libitem:hover .art>img{transform:scale(1.035)}
+  }
+  button:enabled:active:not(.hoverplay,.cardmore,.songtitle,.cardlink,.tilelink,.info,.libitem,.option,.albumname){transform:scale(.96);transition-duration:65ms}
+  button.icon:enabled:active svg,#mobile button:active svg{transform:scale(.88);transition-duration:65ms}
+  #expanded:not([hidden]){animation:openPlayer .22s cubic-bezier(.2,.75,.3,1)}
+  @keyframes openPlayer{from{opacity:.35}to{opacity:1}}
+}
+button:enabled:active:is(.songtitle,.cardlink,.tilelink,.info,.libitem,.option){background-color:#ffffff1c}
 .primary:disabled{opacity:.58;cursor:not-allowed;transform:none;box-shadow:none}
+#mobile button.white svg{color:#6bef97}
+#mobile button.white{font-weight:730}
+#mobile button{min-height:44px}
+#desktopQueue .song.queue .icon:disabled{opacity:.26}
+#desktopQueue .song:focus-within{scroll-margin-top:78px}
+#desktopQueue .sidehead .chip{min-height:34px;padding:0 14px}
+#desktopQueue .sidehead .chip:focus-visible{outline-offset:1px}
+#panel .song.queue .icon,#desktopQueue .song.queue .icon{height:32px}
+#panel .song.queue .icon:last-child:hover,#desktopQueue .song.queue .icon:last-child:hover{color:#ffb5b5;background:#ff64641c}
+/* Give each slider a forgiving target without increasing its visible thickness. */
+:is(#player,#expanded) input[type=range]{height:20px;border-block:8px solid transparent;background-clip:content-box;border-radius:2px}
+:is(#player,#expanded) input[type=range]:is(:hover,:focus-visible,:active){background:linear-gradient(to right,var(--green) var(--pct),#ffffff4a var(--pct)) content-box}
+:is(#player,#expanded) input[type=range]::-webkit-slider-thumb{transition:opacity .14s,box-shadow .14s}
+:is(#player,#expanded) input[type=range]:active::-webkit-slider-thumb{opacity:1;box-shadow:0 0 0 5px #1ed76040}
+@media(min-width:761px){
+  .transport .controls{margin-bottom:1px}
+  .bigwrap .progress{margin-block:-6px}
+  .bigwrap .bigfoot .icon{width:40px;height:40px}
+}
+@media(max-width:760px){
+  #player .transport{bottom:-6px;width:auto}
+  #player .current .icon,.bigwrap .bigfoot .icon,.bigwrap .bighead .icon,.bigtitle .icon{width:42px;height:42px}
+  #expanded .controls{gap:1px}
+  #expanded .progress{margin-block:-4px}
+  #expanded .controls .playbutton{margin:0}
+  #expanded .seek::-webkit-slider-thumb{opacity:1}
+  #panel .song.queue{grid-template-columns:minmax(0,1fr) repeat(3,36px)}
+  #panel .song.queue .icon{width:36px;height:42px}
+  .spotactions .icon{width:38px;height:38px}
+}
+@media(max-width:355px){
+  #expanded{padding-inline:16px}
+  #expanded .controls .icon:not(.playbutton){width:40px}
+  .spotactions .icon{width:34px}
+}
+
 .linkcard,.hint{animation:softIn .3s ease both}
-#mobile button{transition:color .18s,transform .18s cubic-bezier(.2,.8,.2,1)}
-#mobile button:active{transform:scale(.9)}
-#mobile button.white svg{filter:drop-shadow(0 0 10px #1ed76066)}
-.icon.green{filter:drop-shadow(0 0 8px #1ed76066)}
-.liked-pop{animation:heartPop .44s cubic-bezier(.2,1.45,.4,1)}
-.liked-pop::after{content:'';position:absolute;inset:2px;border-radius:50%;border:2px solid currentColor;animation:heartRing .48s ease-out forwards;pointer-events:none}
 #toasts{transition:opacity .2s ease,transform .3s cubic-bezier(.2,1.25,.4,1)}
 dialog[open]{animation:dialogIn .24s cubic-bezier(.2,.9,.3,1.08)}
 dialog::backdrop{background:#000a;animation:fadeIn .2s ease}
@@ -259,12 +294,7 @@ dialog::backdrop{background:#000a;animation:fadeIn .2s ease}
 ::view-transition-new(content){animation:vtIn .3s cubic-bezier(.2,.8,.2,1) both}
 ::view-transition-group(content){animation-duration:.3s}
 
-@keyframes cardIn{from{opacity:0;transform:translateY(18px) scale(.985)}to{opacity:1;transform:none}}
-@keyframes chipIn{from{opacity:0;transform:translateY(5px) scale(.95)}to{opacity:1;transform:none}}
 @keyframes softIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-@keyframes ripple{to{transform:scale(1);opacity:0}}
-@keyframes heartPop{0%{transform:scale(1)}38%{transform:scale(1.34)}68%{transform:scale(.92)}100%{transform:scale(1)}}
-@keyframes heartRing{0%{opacity:.85;transform:scale(.7)}100%{opacity:0;transform:scale(1.75)}}
 @keyframes bars{0%,100%{opacity:1;transform:scaleY(1)}50%{opacity:.55;transform:scaleY(.72)}}
 @keyframes dialogIn{from{opacity:0;transform:translateY(10px) scale(.97)}to{opacity:1;transform:none}}
 @keyframes fadeIn{from{opacity:0}to{opacity:1}}
@@ -279,7 +309,6 @@ dialog::backdrop{background:#000a;animation:fadeIn .2s ease}
 }
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
-  .ripple{display:none}
   ::view-transition-old(content),::view-transition-new(content){animation:none!important}
 }
 
@@ -347,3 +376,11 @@ dialog::backdrop{background:#000a;animation:fadeIn .2s ease}
 }
 #desktopQueue .sidehead .chip.chosen{background:#bbf7ce;color:#12331e}
 #desktopQueue .sidehead .chip:not(.chosen){color:#eee}
+
+/* Keep status messages clear of transport controls and song metadata. */
+#expanded:not([hidden]) ~ #toasts{top:calc(66px + env(safe-area-inset-top));bottom:auto;max-width:min(88vw,460px);width:max-content;padding:10px 16px;border-radius:14px;background:#19191df5;color:#fff;border:1px solid #ffffff2b;box-shadow:0 5px 22px #0004;font-size:13px;transform:translate(-50%,-8px)}
+#expanded:not([hidden]) ~ #toasts.visible{transform:translate(-50%,0)}
+@media(prefers-reduced-motion:reduce){
+  .hoverplay{transform:none}
+  button:active,button:active svg{transition:none}
+}
