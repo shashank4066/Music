@@ -251,12 +251,60 @@ static void copy_docs(const char *dir) {
 // Local files use a native GTK queue and GStreamer, independent of the web view.
 typedef struct {
   GstElement *pipeline;
-  GtkWidget *list, *toggle, *position, *status, *clock;
+  GtkWidget *list, *toggle, *position, *status, *clock, *art, *artist;
+  GdkPixbuf *cover, *fallback;
   GPtrArray *paths;
   gint current;
   gboolean playing;
   guint watch, timer;
 } LocalPlayer;
+
+// Render from the original cover on each resize instead of enlarging a list thumbnail.
+static gboolean draw_cover(GtkWidget *widget, cairo_t *cr, gpointer data) {
+  LocalPlayer *p = data;
+  GdkPixbuf *image = p->cover ? p->cover : p->fallback;
+  if (!image) return FALSE;
+  double w = gtk_widget_get_allocated_width(widget), h = gtk_widget_get_allocated_height(widget);
+  double iw = gdk_pixbuf_get_width(image), ih = gdk_pixbuf_get_height(image);
+  double scale = MIN(w/iw, h/ih);
+  if (!p->cover) scale = MIN(scale, 0.55);
+  if (scale <= 0) return FALSE;
+  cairo_save(cr);
+  cairo_translate(cr, (w - iw*scale)/2, (h - ih*scale)/2);
+  cairo_scale(cr, scale, scale);
+  gdk_cairo_set_source_pixbuf(cr, image, 0, 0);
+  cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+  cairo_paint(cr);
+  cairo_restore(cr);
+  return TRUE;
+}
+
+static void read_tags(LocalPlayer *p, GstTagList *tags) {
+  gchar *title = NULL, *artist = NULL;
+  if (gst_tag_list_get_string(tags, GST_TAG_TITLE, &title))
+    gtk_label_set_text(GTK_LABEL(p->status), title);
+  if (gst_tag_list_get_string(tags, GST_TAG_ARTIST, &artist))
+    gtk_label_set_text(GTK_LABEL(p->artist), artist);
+  g_free(title);
+  g_free(artist);
+  GstSample *sample = NULL;
+  if (!gst_tag_list_get_sample(tags, GST_TAG_IMAGE, &sample) &&
+      !gst_tag_list_get_sample(tags, GST_TAG_PREVIEW_IMAGE, &sample)) return;
+  GstBuffer *buffer = gst_sample_get_buffer(sample);
+  GstMapInfo map;
+  if (buffer && gst_buffer_get_size(buffer) <= 24 * 1024 * 1024 && gst_buffer_map(buffer, &map, GST_MAP_READ)) {
+    GInputStream *stream = g_memory_input_stream_new_from_data(map.data, map.size, NULL);
+    GdkPixbuf *image = gdk_pixbuf_new_from_stream_at_scale(stream, 1400, 1400, TRUE, NULL, NULL);
+    if (image) {
+      g_set_object(&p->cover, image);
+      g_object_unref(image);
+      gtk_widget_queue_draw(p->art);
+    }
+    g_object_unref(stream);
+    gst_buffer_unmap(buffer, &map);
+  }
+  gst_sample_unref(sample);
+}
 
 static void set_playing(LocalPlayer *p, gboolean play) {
   if (p->current < 0) return;
@@ -274,6 +322,9 @@ static void play_file(LocalPlayer *p, gint index) {
   g_object_set(p->pipeline, "uri", uri, NULL);
   g_free(uri);
   p->current = index;
+  g_clear_object(&p->cover);
+  gtk_widget_queue_draw(p->art);
+  gtk_label_set_text(GTK_LABEL(p->artist), "Local file");
   GtkListBoxRow *row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(p->list), index);
   gtk_list_box_select_row(GTK_LIST_BOX(p->list), row);
   gchar *title = g_filename_display_basename(path);
@@ -285,7 +336,11 @@ static void play_file(LocalPlayer *p, gint index) {
 static gboolean on_bus(GstBus *bus, GstMessage *message, gpointer data) {
   (void)bus;
   LocalPlayer *p = data;
-  if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS) {
+  if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_TAG && p->current >= 0) {
+    GstTagList *tags = NULL;
+    gst_message_parse_tag(message, &tags);
+    if (tags) { read_tags(p, tags); gst_tag_list_unref(tags); }
+  } else if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS) {
     if (p->current + 1 < (gint)p->paths->len) play_file(p, p->current + 1);
     else {
       set_playing(p, FALSE);
@@ -408,17 +463,51 @@ static GtkWidget *local_view(LocalPlayer *p) {
   GstBus *bus = gst_element_get_bus(p->pipeline);
   p->watch = gst_bus_add_watch(bus, on_bus, p);
   gst_object_unref(bus);
-  GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
-  add_button(head, "Add audio files", G_CALLBACK(open_files), p);
-  p->status = gtk_label_new("Choose audio files to start a local queue");
+  GtkWidget *panes = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
+  gtk_box_pack_start(GTK_BOX(box), panes, TRUE, TRUE, 0);
+  GtkWidget *left = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+  gtk_widget_set_margin_end(left, 20);
+  gtk_widget_set_size_request(left, 260, -1);
+  gtk_paned_pack1(GTK_PANED(panes), left, TRUE, FALSE);
+  p->art = gtk_drawing_area_new();
+  gchar *icon = g_build_filename(docs_dir, "icon512.png", NULL);
+  p->fallback = gdk_pixbuf_new_from_file(icon, NULL);
+  g_free(icon);
+  g_signal_connect(p->art, "draw", G_CALLBACK(draw_cover), p);
+  gtk_box_pack_start(GTK_BOX(left), p->art, TRUE, TRUE, 0);
+  p->status = gtk_label_new("Choose audio files to start listening");
   gtk_label_set_ellipsize(GTK_LABEL(p->status), PANGO_ELLIPSIZE_END);
-  gtk_box_pack_start(GTK_BOX(head), p->status, TRUE, TRUE, 0);
-  gtk_container_add(GTK_CONTAINER(box), head);
+  PangoAttrList *style = pango_attr_list_new();
+  pango_attr_list_insert(style, pango_attr_scale_new(1.65));
+  pango_attr_list_insert(style, pango_attr_weight_new(PANGO_WEIGHT_BOLD));
+  gtk_label_set_attributes(GTK_LABEL(p->status), style);
+  pango_attr_list_unref(style);
+  gtk_container_add(GTK_CONTAINER(left), p->status);
+  p->artist = gtk_label_new("Local player");
+  gtk_label_set_ellipsize(GTK_LABEL(p->artist), PANGO_ELLIPSIZE_END);
+  gtk_container_add(GTK_CONTAINER(left), p->artist);
+
+  GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+  gtk_widget_set_margin_start(right, 20);
+  gtk_widget_set_size_request(right, 300, -1);
+  gtk_paned_pack2(GTK_PANED(panes), right, TRUE, FALSE);
+  gtk_paned_set_position(GTK_PANED(panes), 735);
+  GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
+  GtkWidget *heading = gtk_label_new(NULL);
+  gtk_label_set_markup(GTK_LABEL(heading), "<big><b>Play queue</b></big>");
+  gtk_label_set_xalign(GTK_LABEL(heading), 0);
+  gtk_box_pack_start(GTK_BOX(head), heading, TRUE, TRUE, 0);
+  add_button(head, "Add audio files", G_CALLBACK(open_files), p);
+  gtk_container_add(GTK_CONTAINER(right), head);
   GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
+  gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
   p->list = gtk_list_box_new();
+  GtkWidget *empty = gtk_label_new("Your queue is empty");
+  gtk_widget_show(empty);
+  gtk_list_box_set_placeholder(GTK_LIST_BOX(p->list), empty);
   g_signal_connect(p->list, "row-activated", G_CALLBACK(activate_file), p);
   gtk_container_add(GTK_CONTAINER(scroll), p->list);
-  gtk_box_pack_start(GTK_BOX(box), scroll, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(right), scroll, TRUE, TRUE, 0);
   GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
   add_button(bar, "Previous", G_CALLBACK(prev_file), p);
   p->toggle = add_button(bar, "Play", G_CALLBACK(toggle_file), p);
@@ -460,6 +549,8 @@ static void close_local(LocalPlayer *p) {
   g_source_remove(p->watch);
   gst_element_set_state(p->pipeline, GST_STATE_NULL);
   gst_object_unref(p->pipeline);
+  g_clear_object(&p->cover);
+  g_clear_object(&p->fallback);
   g_ptr_array_unref(p->paths);
 }
 
@@ -479,7 +570,7 @@ int main(int argc, char **argv) {
   LocalPlayer local = {0};
   GtkWidget *files = local_view(&local);
   if (argc == 2 && !strcmp(argv[1], "--self-test")) {
-    gboolean ok = local.pipeline && GTK_IS_LIST_BOX(local.list) && GTK_IS_SCALE(local.position);
+    gboolean ok = local.pipeline && GTK_IS_LIST_BOX(local.list) && GTK_IS_SCALE(local.position) && GTK_IS_DRAWING_AREA(local.art) && local.fallback;
     close_local(&local);
     gtk_widget_destroy(files);
     return ok ? 0 : 1;
