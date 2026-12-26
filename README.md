@@ -15,3 +15,14 @@
 ## Desktop playback
 
 Start a song and click its cover in the player bar to open **Now Playing**. The expanded view keeps the cover and upcoming songs side by side on wide screens. Press **Esc** to return to browsing. In the Linux local player, drag the divider to resize the cover and queue.
+
+## Updating Music
+
+Install a build with the updater once. After that, choose **Update and restart** when Music finds a newer build, or check manually.
+
+- **Windows** — Settings → About → Check for updates. Keep the extracted folder writable.
+- **Linux** — Check for updates in the title bar. Portable updates require Python 3 and a writable app folder. The Debian installer asks for system authorization.
+- **Android** — Settings → Check for updates refreshes the bundled player from the verified APK. This updates the player interface and playback logic, leaving the installed Android code and permissions unchanged. Test builds use different signing keys. Replacing an old APK may require uninstalling it, which removes local app data.
+- **Web and installed web apps** — Settings → Check for updates. Choose Later to finish listening first.
+
+Native apps check the build number and SHA-256 hashes in [the update manifest](downloads/update.json) against the packages in this repository. They never download music as part of an update.
