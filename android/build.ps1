@@ -18,7 +18,7 @@ function Invoke-BuildStep {
 New-Item -ItemType Directory -Force -Path "$Output\res\drawable-nodpi","$Output\classes","$Output\dex" | Out-Null
 Copy-Item "$root\docs\icon192.png" "$Output\res\drawable-nodpi\music.png" -Force
 Invoke-BuildStep "$Tools\aapt2.exe" compile --dir "$Output\res" -o "$Output\res.zip"
-Invoke-BuildStep "$Tools\aapt2.exe" link -I $Platform --manifest "$root\android\AndroidManifest.xml" -A "$root\docs" -o "$Output\base.apk" "$Output\res.zip"
+Invoke-BuildStep "$Tools\aapt2.exe" link --version-code 3 -I $Platform --manifest "$root\android\AndroidManifest.xml" -A "$root\docs" -o "$Output\base.apk" "$Output\res.zip"
 Invoke-BuildStep "$Jdk\bin\javac.exe" --release 8 -encoding UTF-8 -classpath $Platform -d "$Output\classes" "$root\android\MainActivity.java"
 Invoke-BuildStep "$Jdk\bin\jar.exe" cf "$Output\classes.jar" -C "$Output\classes" .
 Invoke-BuildStep "$Jdk\bin\java.exe" -cp "$Tools\lib\d8.jar" com.android.tools.r8.D8 --min-api 26 --lib $Platform --output "$Output\dex" "$Output\classes.jar"

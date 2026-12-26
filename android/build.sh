@@ -22,7 +22,7 @@ mkdir -p "$out/res/drawable-nodpi" "$out/classes" "$out/dex"
 cp "$root/docs/icon192.png" "$out/res/drawable-nodpi/music.png"
 
 "$tools/aapt2" compile --dir "$out/res" -o "$out/res.zip"
-"$tools/aapt2" link -I "$platform" --manifest "$root/android/AndroidManifest.xml" -A "$root/docs" -o "$out/base.apk" "$out/res.zip"
+"$tools/aapt2" link --version-code "${GITHUB_RUN_NUMBER:-3}" -I "$platform" --manifest "$root/android/AndroidManifest.xml" -A "$root/docs" -o "$out/base.apk" "$out/res.zip"
 "$javac" --release 8 -encoding UTF-8 -classpath "$platform" -d "$out/classes" "$root/android/MainActivity.java"
 "$jar" cf "$out/classes.jar" -C "$out/classes" .
 "$java" -cp "$tools/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --lib "$platform" --output "$out/dex" "$out/classes.jar"
