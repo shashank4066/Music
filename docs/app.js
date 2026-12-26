@@ -12,56 +12,20 @@ const fmt=n=>Number.isFinite(n)?Math.floor(n/60)+':'+String(Math.floor(n%60)).pa
 const clock=n=>n<60?Math.ceil(n)+' sec':Math.floor(n/3600)?Math.floor(n/3600)+' hr '+Math.floor(n%3600/60)+' min':Math.floor(n/60)+' min';
 const qty=n=>n+' song'+(n===1?'':'s');
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
-// ---- Profiles and local state ----
-const ACCOUNT_KEY='music:accounts',SESSION_KEY='music:session',LEGACY_KEY='music-v1',GUEST_ID='guest';
+// ---- Device library ----
+const libraryKey='music:library:v2';
 const rawStored=key=>{try{return localStorage.getItem(key)}catch{return null}};
 const readJSON=(key,fallback)=>{try{const raw=rawStored(key);return raw?JSON.parse(raw):fallback}catch{return fallback}};
 const writeJSON=(key,value)=>{try{localStorage.setItem(key,JSON.stringify(value));return true}catch{return false}};
 const removeStored=key=>{try{localStorage.removeItem(key)}catch{}};
-let accounts=readJSON(ACCOUNT_KEY,{});
-if(!accounts||typeof accounts!=='object'||Array.isArray(accounts))accounts={};
-let session=readJSON(SESSION_KEY,null);
-if(!session||typeof session!=='object'||!['account','guest'].includes(session.type)||(session.type==='account'&&!session.id))session=null;
-const normUser=u=>String(u||'').trim().toLowerCase();
-const validUsername=u=>/^[a-zA-Z0-9._-]{3,24}$/.test(String(u||'').trim());
-const profileKey=id=>id===GUEST_ID?LEGACY_KEY+':guest':LEGACY_KEY+':acct:'+id;
-const currentAccount=()=>session&&session.type==='account'?accounts[session.id]||null:null;
-const isGuest=()=>!!session&&session.type==='guest';
-const bytesToHex=a=>Array.from(a,b=>b.toString(16).padStart(2,'0')).join('');
-const hexToBytes=hex=>Uint8Array.from(String(hex||'').match(/../g)||[],x=>parseInt(x,16));
-function randomSalt(){
-  const a=new Uint8Array(16);
-  if(window.crypto&&crypto.getRandomValues)crypto.getRandomValues(a);
-  else for(let i=0;i<a.length;i++)a[i]=Math.floor(Math.random()*256);
-  return bytesToHex(a);
-}
-// Passwords are salted and stretched with PBKDF2-SHA256; older WebViews fall back to a salted
-// iterated hash. Nothing is ever stored in plain text and no credential leaves the device.
-async function derivePassword(password,{salt,algo,iterations=120000}){
-  const enc=new TextEncoder();
-  if(algo==='pbkdf2'&&window.crypto&&crypto.subtle){
-    try{
-      const key=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);
-      const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:hexToBytes(salt),iterations},key,256);
-      return 'pbkdf2$'+iterations+'$'+bytesToHex(new Uint8Array(bits));
-    }catch{}
-  }
-  let h1=0x811c9dc5,h2=0x9e3779b9;
-  const data=enc.encode(salt+':'+String(password)),rounds=6000;
-  for(let round=0;round<rounds;round++)for(let i=0;i<data.length;i++){
-    h1=Math.imul(h1^data[i],16777619)>>>0;
-    h2=Math.imul(h2^((data[i]+round)&255),2246822519)>>>0;
-  }
-  return 'fnv$'+h1.toString(16).padStart(8,'0')+h2.toString(16).padStart(8,'0');
-}
-const sameHash=(a,b)=>{a=String(a);b=String(b);let diff=a.length^b.length;for(let i=0;i<Math.max(a.length,b.length);i++)diff|=(a.charCodeAt(i)||0)^(b.charCodeAt(i)||0);return diff===0};
+
 const defaults={
-  name:'Music Fan',likes:[],saved:['p0','p1','p2','p3','p4','p5','r0','r1','r2','a0','a1'],
+  likes:[],saved:['p0','p1','p2','p3','p4','p5','r0','r1','r2','a0','a1'],
   custom:[],recent:[],plays:{},hidden:[],omitted:[],searches:[],pins:['liked'],
-  shuffle:false,repeat:0,auto:true,volume:.7,speed:1,marks:{},id:catalog[0].id,queue:[],past:[],source:'p0',position:0,
-  youtube:[],ytApiKey:'',favorites:[],onboarded:false
+  shuffle:false,repeat:0,auto:true,volume:.7,speed:1,marks:{},id:catalog[0].id,queue:[],past:[],source:'radio',position:0,
+  youtube:[],onlineHistory:[],ytApiKey:''
 };
-let saved={},state={...defaults},stateKey='';
+let saved={},state={...defaults};
 // Old demo entries and removed integrations are cleaned out of saved arrays on load.
 const obsoleteId=id=>id==='previews'||/^it\d+$/.test(String(id))||id===('s'+'potify')||/^sp[A-Za-z0-9]{10,}$/.test(String(id));
 function sanitizeState(raw){
@@ -74,31 +38,30 @@ function sanitizeState(raw){
     else if(d&&typeof d==='object'){if(v&&typeof v==='object'&&!Array.isArray(v))next[k]=v}
     else if(typeof v===typeof d)next[k]=v;
   }
-  const hadObsolete=Object.keys(raw).some(k=>!(k in defaults))||['pins','saved','likes','recent','omitted','hidden','queue','past'].some(k=>Array.isArray(next[k])&&next[k].some(obsoleteId))||(Array.isArray(next.custom)&&next.custom.some(p=>Array.isArray(p.ids)&&p.ids.some(obsoleteId)));
   for(const k of ['pins','saved','likes','recent','omitted','hidden','queue','past'])if(Array.isArray(next[k]))next[k]=next[k].filter(id=>!obsoleteId(id));
-  if(Array.isArray(next.custom))for(const p of next.custom)if(Array.isArray(p.ids))p.ids=p.ids.filter(id=>!obsoleteId(id));
+  if(Array.isArray(next.custom))for(const p of next.custom)if(Array.isArray(p?.ids))p.ids=p.ids.filter(id=>!obsoleteId(id));
   if(typeof next.ytApiKey!=='string')next.ytApiKey='';
-  next.favorites=[...new Set((Array.isArray(next.favorites)?next.favorites:[]).filter(id=>artists.some(a=>a.id===id)))];
-  next.onboarded=!!next.onboarded;
-  return {state:next,hadObsolete};
+
+  return next;
 }
-const save=()=>{if(stateKey)writeJSON(stateKey,state)};
-function loadProfileState(key){
-  const raw=rawStored(key),parsed=raw?readJSON(key,null):null,result=sanitizeState(parsed);
-  saved=parsed&&typeof parsed==='object'&&!Array.isArray(parsed)?parsed:{};
-  state=result.state;stateKey=key;
-  if(result.hadObsolete||raw===null)save();
+const save=()=>writeJSON(libraryKey,state);
+function loadLibrary(){
+  // Only migrate the library already open on this device, never another user's data.
+  const prior=readJSON('music:session',null);
+  const active=prior?.type==='account'&&typeof prior.id==='string'
+    ?readJSON('music-v1:acct:'+prior.id,null):null;
+  const existing=readJSON(libraryKey,null);
+  saved=existing||active||readJSON('music-v1:guest',null)||readJSON('music-v1',{})||{};
+  state=sanitizeState(saved);
+  if(!existing){
+    if(active)state.ytApiKey='';
+    if(save())removeStored('music:session');
+  }
 }
-function prepareProfile(key,seed){
-  if(rawStored(key)!==null)return;
-  const legacy=rawStored(LEGACY_KEY);
-  if(legacy!==null){writeJSON(key,readJSON(LEGACY_KEY,{}));removeStored(LEGACY_KEY)}
-  else writeJSON(key,seed||{});
-}
-function setSession(next){session=next;if(next)writeJSON(SESSION_KEY,next);else removeStored(SESSION_KEY)}
+
 let toastTimer,installPrompt,timer,deadline=0,search='',libKind='',libQuery='',libSort='Recents',libOpen=false;
 let panel='',full=false,sort='Custom order',filter='',activeList=[],trackUrl,recorded=false,showVideo=false;
-let authMode='create',authBusy=false,tasteMode='',tastePick=new Set(),tasteFilter='';
+
 const mobile=()=>matchMedia('(max-width: 760px)').matches;
 let db,locals=[],tracks=[];
 const ytErr=(code,text)=>{const e=Error(text||code);e.code=code;return e};
@@ -108,15 +71,16 @@ let ytPlayer=null,ytApiPromise=null,ytPlayerPromise=null,ytReady=false,ytActive=
 // Background playback: mobile browsers stop the embedded player while the page is hidden.
 // Remember the spot (ytResumePos), the last live position (ytLastPos) and whether playback was
 // interrupted by backgrounding (ytBgPaused) so it can pick up again when the page is visible.
+let resumeTimer;
 let ytBgPaused=false,ytResumePos=0,ytLastPos=0,ytBgNotice=false,mediaPosAt=0;
 let trackMap=new Map();
 function syncTracks(){
   // Keep the currently playing track resolvable even after its search results change.
   const active=tracks.find(t=>t.id===state.id&&t.yt);
-  const next=[...ytSaved(),...ytExtra,...locals,...ytState.results,...catalog];
+  const next=[...state.onlineHistory,...ytSaved(),...ytExtra,...locals,...ytState.results,...catalog];
   if(active&&!next.some(t=>t.id===active.id))next.push(active);
-  tracks=next;
   trackMap=new Map(next.map(t=>[t.id,t]));
+  tracks=[...trackMap.values()];
 }
 syncTracks();
 // O(1) lookups: rendering a large library or search list calls this many times per row.
@@ -125,7 +89,8 @@ const now=()=>track(state.id)||catalog[0];
 const isSong=id=>!!track(id);
 const clean=ids=>ids.filter(isSong);
 const route=()=>location.hash.slice(1)||'home';
-const recs=(anchor,off=0)=>recommend(tracks,state,anchor,off);
+// Unplayed, transient search results should not change Home or the next song.
+const recs=(anchor,off=0)=>recommend(tracks.filter(t=>t.local||t.artistId||state.plays[t.id]||state.likes.includes(t.id)||ytSaved().some(x=>x.id===t.id)),state,anchor,off);
 // Playback engine: catalog and online songs use the official YouTube IFrame Player embedded in
 // the page, while local files play from the <audio> element.
 function isPaused(){return ytActive?ytPaused:audio.paused}
@@ -164,7 +129,7 @@ function describe(o){
   if(o.id==='files')return o.ids.length+' files';
   if(o.kind==='Artist')return 'Artist';
   if(o.kind==='Album')return 'Album • '+o.artist;
-  if(o.kind==='Playlist')return 'Playlist • '+(o.editable?state.name:'Music');
+  if(o.kind==='Playlist')return 'Playlist • '+(o.editable?'You':'Music');
   return o.artist||o.kind;
 }
 function art(o,extra=''){
@@ -198,7 +163,7 @@ function shelf(name,ids,key,all=false){
 function row(id,i,mode=''){
   const t=track(id); if(!t)return '';
   const queue=mode==='queue',active=state.id===id;
-  const action=queue?'jump:'+i:mode==='current'?'toggle':'row:'+id;
+  const action=queue?'jump:'+i:mode==='current'?'toggle':mode==='suggestion'?'suggest':'row:'+id;
   return `<div class="song ${active?'active':''} ${mode}" data-song="${id}">
     <button class="songtitle" data-do="${action}"><span class="num">${active&&!isPaused()?svg('audio-lines',16):i+1}</span>${art(t)}<span class="lines"><b>${h(t.name)}</b><small>${h(t.artist)}</small></span></button>
     ${queue?btn('up:'+i,'arrow-up','Move up','',16)+btn('down:'+i,'arrow-down','Move down','',16)+btn('unqueue:'+i,'x','Remove from queue','',17):
@@ -209,282 +174,17 @@ function rows(ids){
   activeList=clean(ids);
   return `<div class="songlist">${activeList.map((id,i)=>row(id,i)).join('')}</div>`;
 }
-// ---- Welcome, artist taste picker and local profiles ----
-function welcomeMarkup(mode){
-  const existing=Object.values(accounts);
-  const artIds=['fHI8X4OXluQ','JGwWNGJdvx8','BddP6PYo2gs','TUVcZfQe-Kw','L9l8zCOwEII','3K66ntQkJko'];
-  const art=artIds.map((id,i)=>{const t=catalog.find(x=>x.yt===id);return t?`<span class="orbit o${i+1}"><img src="${h(t.image)}" alt="" referrerpolicy="no-referrer"></span>`:''}).join('');
-  const tabs=`<div class="auth-tabs" role="tablist"><button type="button" role="tab" aria-selected="${mode==='create'}" class="${mode==='create'?'chosen':''}" data-auth="tab:create">Create account</button><button type="button" role="tab" aria-selected="${mode==='login'}" class="${mode==='login'?'chosen':''}" data-auth="tab:login">Sign in</button></div>`;
-  const quick=existing.length?`<div class="auth-accounts"><span>Saved on this device</span>${existing.slice(0,5).map(a=>`<button type="button" data-auth="fill:${h(a.username)}"><i>${h((a.displayName||a.username)[0].toUpperCase())}</i>${h(a.username)}</button>`).join('')}</div>`:'';
-  return `<div class="auth-bg" aria-hidden="true"><span class="auth-glow g1"></span><span class="auth-glow g2"></span><div class="auth-art">${art}<span class="orbit eq"><i></i><i></i><i></i><i></i><i></i></span></div></div>
-  <div class="auth-card">
-    <div class="auth-brand">${logo}<span>Music</span></div>
-    <span class="eyebrow">${mode==='create'?'Your music, your taste':'Welcome back'}</span>
-    <h1>${mode==='create'?'Create your account':'Sign in to Music'}</h1>
-    <p class="auth-lead">${mode==='create'?'Choose the artists you love and get Daily Mixes, picks and a home feed built around your taste.':'Pick up your likes, playlists and personal mixes right where you left off.'}</p>
-    ${tabs}
-    ${mode==='login'?quick:''}
-    <form id="authform" class="auth-form" data-mode="${mode}" novalidate>
-      ${mode==='create'?`<label><span>Display name</span><input id="authname" autocomplete="name" maxlength="32" placeholder="What should we call you?"></label>`:''}
-      <label><span>Username</span><input id="authuser" autocomplete="username" maxlength="24" autocapitalize="none" spellcheck="false" placeholder="3–24 letters or numbers" required></label>
-      <label><span>Password</span><span class="passwrap"><input id="authpass" type="password" autocomplete="${mode==='create'?'new-password':'current-password'}" maxlength="128" placeholder="${mode==='create'?'At least 6 characters':'Your password'}" required><button type="button" class="eye" data-auth="eye" aria-label="Show password" title="Show password">${svg('eye',20)}</button></span></label>
-      ${mode==='create'?`<label><span>Confirm password</span><input id="authpass2" type="password" autocomplete="new-password" maxlength="128" placeholder="Repeat your password" required></label>`:''}
-      <p class="auth-error" id="autherror" role="alert" aria-live="polite"></p>
-      <button class="primary auth-submit" type="submit"><span>${mode==='create'?'Create account':'Sign in'}</span>${svg('arrow-right',19)}</button>
-    </form>
-    <div class="auth-or"><span>or</span></div>
-    <button type="button" class="auth-guest" data-auth="guest">${svg('headphones',22)}<span><b>Continue as guest</b><small>No login needed. Likes, history and playlists are still saved on this device.</small></span></button>
-    <p class="auth-note">${svg('shield',15)}<span>${mode==='login'?'Use the username and password you created on this device. Your data stays here.':'No email or phone needed. Your profile and listening data stay on this device.'}</span></p>
-  </div>`;
-}
-function showAuthError(msg,id='autherror'){
-  const el=$(id);if(!el)return;
-  el.textContent=msg;el.classList.remove('pop','show');void el.offsetWidth;el.classList.add('pop','show');
-}
-function showWelcome(mode){
-  authMode=mode||'create';authBusy=false;
-  document.body.classList.add('auth-mode');document.body.classList.remove('taste-open');
-  const taste=$('taste');if(taste){taste.hidden=true;taste.innerHTML=''}
-  const box=$('auth');if(!box)return;
-  box.hidden=false;box.innerHTML=welcomeMarkup(authMode);box.scrollTop=0;
-  if(!mobile())setTimeout(()=>{if(!box.hidden)box.querySelector(authMode==='create'?'#authname':'#authuser')?.focus({preventScroll:true})},80);
-}
-async function makeAccount(username,password,displayName){
-  const id=normUser(username);
-  if(!validUsername(username))throw Error('Username needs 3–24 letters, numbers, dots, dashes or underscores.');
-  if(accounts[id])throw Error('That username already exists on this device. Choose Sign in instead.');
-  if(String(password).length<6)throw Error('Use at least 6 characters for your password.');
-  const rec={username:String(username).trim(),displayName:String(displayName||'').trim()||String(username).trim(),salt:randomSalt(),algo:window.crypto&&crypto.subtle?'pbkdf2':'fnv',iterations:120000,createdAt:Date.now()};
-  rec.hash=await derivePassword(password,rec);
-  accounts[id]=rec;
-  if(!writeJSON(ACCOUNT_KEY,accounts))throw Error('This device is blocking local storage, so the account cannot be saved.');
-  return rec;
-}
-async function createAccount(username,password,displayName){
-  const rec=await makeAccount(username,password,displayName),id=normUser(rec.username);
-  setSession({type:'account',id});
-  await activateProfile(id,{fresh:true,seed:{name:rec.displayName}});
-}
-async function signIn(username,password){
-  const id=normUser(username),rec=accounts[id];
-  if(!rec)throw Error('No account found with that username on this device.');
-  const hash=await derivePassword(password,rec);
-  if(!sameHash(hash,rec.hash))throw Error('Incorrect password. Try again.');
-  setSession({type:'account',id});
-  await activateProfile(id,{fresh:true});
-}
-async function continueAsGuest(){
-  setSession({type:'guest'});
-  await activateProfile(GUEST_ID,{fresh:true,seed:{name:'Guest'}});
-}
-async function handleAuthSubmit(form){
-  if(authBusy)return;
-  const mode=form.dataset.mode;
-  const username=form.querySelector('#authuser')?.value.trim()||'';
-  const password=form.querySelector('#authpass')?.value||'';
-  const displayName=form.querySelector('#authname')?.value.trim()||'';
-  const confirm=form.querySelector('#authpass2')?.value||'';
-  if(!username){showAuthError('Enter a username.');return}
-  if(!password){showAuthError('Enter your password.');return}
-  if(mode==='create'){
-    if(!validUsername(username)){showAuthError('Username needs 3–24 letters, numbers, dots, dashes or underscores.');return}
-    if(password.length<6){showAuthError('Use at least 6 characters for your password.');return}
-    if(password!==confirm){showAuthError('Those passwords do not match.');return}
-    if(accounts[normUser(username)]){showAuthError('That username already exists on this device. Choose Sign in instead.');return}
-  }
-  authBusy=true;
-  const btn=form.querySelector('.auth-submit'),html=btn?btn.innerHTML:'';
-  if(btn){btn.disabled=true;btn.innerHTML='<span class="spinner" aria-hidden="true"></span><span>'+(mode==='create'?'Creating account…':'Signing in…')+'</span>'}
-  try{
-    if(mode==='create')await createAccount(username,password,displayName);
-    else await signIn(username,password);
-  }catch(err){
-    authBusy=false;
-    if(btn){btn.disabled=false;btn.innerHTML=html}
-    showAuthError(err&&err.message||'Something went wrong. Try again.');
-  }
-}
-async function handleAuthClick(e){
-  const b=e.target.closest('[data-auth]');if(!b)return;
-  const [a,arg]=b.dataset.auth.split(':');
-  if(a==='tab'){
-    const typed=$('authuser')?.value||'';authMode=arg;
-    const box=$('auth');box.innerHTML=welcomeMarkup(arg);
-    const user=$('authuser');if(user&&typed)user.value=typed;
-    box.scrollTop=0;
-    if(!mobile())setTimeout(()=>$(arg==='create'?'#authname':'#authpass')?.focus({preventScroll:true}),40);
-  }else if(a==='eye'){
-    const pass=$('authpass');if(!pass)return;
-    const show=pass.type==='password';pass.type=show?'text':'password';
-    b.innerHTML=svg(show?'eye-off':'eye',20);b.setAttribute('aria-label',show?'Hide password':'Show password');
-  }else if(a==='fill'){
-    const user=$('authuser');if(user)user.value=arg;
-    $('authpass')?.focus();
-  }else if(a==='guest'){
-    if(authBusy)return;authBusy=true;b.disabled=true;b.classList.add('busy');
-    const label=b.querySelector('b'),old=label?label.textContent:'';
-    if(label)label.textContent='Setting things up…';
-    try{await continueAsGuest()}
-    catch(err){authBusy=false;b.disabled=false;b.classList.remove('busy');if(label)label.textContent=old;showAuthError(err&&err.message||'Could not start guest mode.')}
-  }
-}
-function tasteArtists(){
-  const counts=new Map();
-  for(const t of catalog)if(t.artistId)counts.set(t.artistId,(counts.get(t.artistId)||0)+1);
-  const score=a=>(tastePick.has(a.id)?100:0)+(counts.get(a.id)||0);
-  return [...artists].sort((a,b)=>score(b)-score(a)||a.name.localeCompare(b.name));
-}
-function tasteMarkup(){
-  const list=tasteArtists(),need=Math.max(0,5-tastePick.size),ready=tastePick.size>=5;
-  const names=[...tastePick].map(id=>artists.find(a=>a.id===id)?.name).filter(Boolean);
-  const picks=names.slice(0,6).map(n=>`<span>${h(n)}</span>`).join('')+(names.length>6?`<span>+${names.length-6}</span>`:'');
-  const cards=list.map((a,i)=>`<button type="button" class="artistpick ${tastePick.has(a.id)?'chosen':''}" data-taste="pick:${a.id}" data-name="${h(a.name.toLowerCase())}" aria-pressed="${tastePick.has(a.id)}" style="--i:${Math.min(i,18)}"><span class="pickart">${art({...a,kind:'Artist'})}${tastePick.has(a.id)?`<span class="pickcheck">${svg('check',16)}</span>`:`<span class="pickplus">${svg('plus',18)}</span>`}</span><b>${h(a.name)}</b></button>`).join('');
-  return `<div class="taste-shell">
-    <header class="taste-top"><div class="auth-brand">${logo}<span>Music</span></div>${tasteMode==='edit'?`<button type="button" class="icon taste-close" data-taste="close" aria-label="Close" title="Close">${svg('x',24)}</button>`:'<span class="taste-step">One quick step</span>'}</header>
-    <section class="taste-intro">
-      <span class="eyebrow">${tasteMode==='onboarding'?'Let’s personalise your music':'Your taste'}</span>
-      <h1>${tasteMode==='onboarding'?'Choose 5 artists you love':'Edit your favorite artists'}</h1>
-      <p>Pick at least five. We’ll tune your Daily Mixes, Picked for you, Discover Weekly and every recommendation around them. You can change this anytime in Settings.</p>
-      <div class="taste-progress ${ready?'done':''}"><div class="taste-meta"><b class="picked">${tastePick.size} selected</b><span class="hintline">${ready?'Your sound is ready ✨':`Pick ${need} more to continue`}</span></div><span class="taste-bar"><i style="width:${Math.min(100,tastePick.size/5*100)}%"></i></span></div>
-    </section>
-    <label class="taste-search">${svg('search',20)}<input type="search" id="tastequery" placeholder="Search artists" autocomplete="off" aria-label="Search artists"></label>
-    <div class="taste-grid">${cards}</div>
-    <p class="taste-none" hidden>No artists match that search.</p>
-    <footer class="taste-foot"><div class="taste-chips">${picks||'<span class="placeholder">Your picks will appear here</span>'}</div><button type="button" class="primary taste-continue ${ready?'ready':''}" data-taste="save" ${ready?'':'disabled'}>${tasteMode==='onboarding'?'Continue':'Save taste'} ${svg('arrow-right',19)}</button></footer>
-  </div>`;
-}
-function paintTasteChrome(){
-  const box=$('taste');if(!box)return;
-  const n=tastePick.size,need=Math.max(0,5-n),ready=n>=5;
-  const picked=box.querySelector('.picked');if(picked)picked.textContent=n+' selected';
-  const hint=box.querySelector('.hintline');if(hint)hint.textContent=ready?'Your sound is ready ✨':`Pick ${need} more to continue`;
-  const prog=box.querySelector('.taste-progress');if(prog)prog.classList.toggle('done',ready);
-  const bar=box.querySelector('.taste-bar i');if(bar)bar.style.width=Math.min(100,n/5*100)+'%';
-  const btn=box.querySelector('.taste-continue');if(btn){btn.disabled=!ready;btn.classList.toggle('ready',ready)}
-  const chips=box.querySelector('.taste-chips');
-  if(chips){
-    const names=[...tastePick].map(id=>artists.find(a=>a.id===id)?.name).filter(Boolean);
-    chips.innerHTML=(names.slice(0,6).map(x=>`<span>${h(x)}</span>`).join('')+(names.length>6?`<span>+${names.length-6}</span>`:''))||'<span class="placeholder">Your picks will appear here</span>';
-  }
-}
-function openTaste(mode='edit'){
-  if(dialog.open)dialog.close();
-  tasteMode=mode;tastePick=new Set(state.favorites.filter(id=>artists.some(a=>a.id===id)));tasteFilter='';
-  const box=$('taste');if(!box)return;
-  box.hidden=false;box.innerHTML=tasteMarkup();box.scrollTop=0;
-  document.body.classList.add('taste-open');document.body.classList.toggle('auth-mode',mode==='onboarding');
-  if(mode==='onboarding'){const authBox=$('auth');if(authBox)authBox.hidden=true}
-}
-function handleTasteClick(e){
-  const b=e.target.closest('[data-taste]');if(!b)return;
-  const [a,arg]=b.dataset.taste.split(':');
-  if(a==='pick'){
-    if(!arg)return;
-    const on=tastePick.has(arg);
-    if(on)tastePick.delete(arg);else tastePick.add(arg);
-    const card=b.closest('.artistpick')||b;
-    card.classList.toggle('chosen',!on);card.setAttribute('aria-pressed',String(!on));
-    const slot=card.querySelector('.pickart .pickcheck,.pickart .pickplus');
-    if(slot)slot.outerHTML=`<span class="${!on?'pickcheck':'pickplus'}">${svg(!on?'check':'plus',!on?16:18)}</span>`;
-    card.classList.remove('bump');void card.offsetWidth;card.classList.add('bump');
-    paintTasteChrome();
-  }else if(a==='close'){
-    if(tasteMode==='onboarding')return;
-    $('taste').hidden=true;document.body.classList.remove('taste-open');tasteMode='';
-  }else if(a==='save'){
-    if(tastePick.size<5)return;
-    const onboarding=tasteMode==='onboarding';
-    state.favorites=[...tastePick];state.onboarded=true;save();
-    $('taste').hidden=true;document.body.classList.remove('taste-open','auth-mode');tasteMode='';
-    if(onboarding){history.replaceState(null,'','#home');sections={};navigate();setTimeout(()=>message('Your mixes are ready ✨'),320)}
-    else{render();message('Your favorite artists are updated')}
-  }
-}
-function handleTasteInput(e){
-  if(e.target.id!=='tastequery')return;
-  tasteFilter=e.target.value;
-  const q=tasteFilter.trim().toLowerCase(),box=$('taste');if(!box)return;
-  let shown=0;
-  box.querySelectorAll('.artistpick').forEach(el=>{const hit=!q||(el.dataset.name||'').includes(q);el.hidden=!hit;if(hit)shown++});
-  const none=box.querySelector('.taste-none');if(none)none.hidden=shown>0;
-}
-function createAccountDialog(){
-  modal('Create your account',`<p>Keep your likes, playlists and listening history in a private account on this device, protected by your password.</p>
-    <form id="upgradeform" class="auth-inline">
-      <input id="upname" aria-label="Display name" maxlength="32" placeholder="Display name (optional)" value="${isGuest()?'':h(state.name)}" autocomplete="name">
-      <input id="upuser" aria-label="Username" maxlength="24" placeholder="Username (3–24 characters)" autocomplete="username" autocapitalize="none" spellcheck="false" required>
-      <input id="uppass" aria-label="Password" type="password" maxlength="128" placeholder="Password (6+ characters)" autocomplete="new-password" required>
-      <input id="uppass2" aria-label="Confirm password" type="password" maxlength="128" placeholder="Confirm password" autocomplete="new-password" required>
-      <p class="auth-error" id="uperror" role="alert"></p>
-      <div class="dialogactions"><button class="primary" type="submit">Create account</button><button class="outline" type="button" data-do="dismiss">Cancel</button></div>
-    </form>`);
-  if(!mobile())$('upname')?.focus();
-  $('upgradeform').onsubmit=async e=>{
-    e.preventDefault();
-    const username=$('upuser').value.trim(),password=$('uppass').value,confirm=$('uppass2').value,name=$('upname').value.trim();
-    if(!validUsername(username)){showAuthError('Username needs 3–24 letters, numbers, dots, dashes or underscores.','uperror');return}
-    if(accounts[normUser(username)]){showAuthError('That username already exists on this device.','uperror');return}
-    if(password.length<6){showAuthError('Use at least 6 characters for your password.','uperror');return}
-    if(password!==confirm){showAuthError('Those passwords do not match.','uperror');return}
-    const btn=e.submitter;if(btn)btn.disabled=true;
-    try{
-      const rec=await makeAccount(username,password,name),id=normUser(rec.username),newKey=profileKey(id);
-      const wasGuest=isGuest();
-      writeJSON(newKey,state);
-      if(wasGuest)removeStored(profileKey(GUEST_ID));
-      stateKey=newKey;state.name=rec.displayName;save();
-      setSession({type:'account',id});
-      dialog.close();render();message('Account created — your library is saved');
-    }catch(ex){if(btn)btn.disabled=false;showAuthError(ex&&ex.message||'Could not create account.','uperror')}
-  };
-}
-function signOut(){
-  try{pauseMedia()}catch{}
-  if(stateKey)save();
-  try{audio.pause();audio.removeAttribute('src');audio.load()}catch{}
-  try{if(ytPlayer&&ytReady)ytPlayer.stopVideo()}catch{}
-  setSession(null);
-  state={...defaults};saved={};stateKey='';
-  clearTimeout(ytDebounce);ytReqToken++;panel='';full=false;showVideo=false;search='';filter='';sections={};activeList=[];ytExtra=[];
-  ytState={key:'',status:'idle',results:[]};ytCache.clear();ytPendingKey='';ytActive=false;ytPaused=true;ytLoadedFor='';ytWantPlay=false;
-  if(dialog.open)dialog.close();
-  $('expanded').hidden=true;$('panel').hidden=true;
-  trackMap=new Map();syncTracks();
-  showWelcome(Object.keys(accounts).length?'login':'create');
-}
-async function activateProfile(profileId,opts={}){
-  const key=profileKey(profileId);
-  prepareProfile(key,opts.seed||{});
-  loadProfileState(key);
-  if(profileId===GUEST_ID){if(!state.name||state.name==='Music Fan')state.name='Guest'}
-  else if(!state.name||state.name==='Music Fan'){const acc=accounts[profileId];state.name=acc?.displayName||acc?.username||'Music Fan'}
-  // Reset transient playback and search UI for the newly selected profile.
-  clearTimeout(ytDebounce);ytReqToken++;ytPendingKey='';ytState={key:'',status:'idle',results:[]};ytCache.clear();ytExtra=[];
-  panel='';full=false;showVideo=false;filter='';sort='Custom order';search='';searchPaintTimer=0;libOpen=false;libKind='';libQuery='';
-  ytActive=false;ytPaused=true;ytLoadedFor='';ytWantPlay=false;ytAdvancing=false;
-  document.body.classList.add('auth-mode');document.body.classList.remove('taste-open');
-  const authBox=$('auth');if(authBox)authBox.hidden=true;
-  const tasteBox=$('taste');if(tasteBox)tasteBox.hidden=true;
-  if(dialog.open)dialog.close();
-  authBusy=false;
-  if(opts.fresh)history.replaceState(null,'','#home');
-  syncTracks();save();
-  await localLibrary();
-  save();
-  if(!state.onboarded||state.favorites.length<5)openTaste('onboarding');
-  else document.body.classList.remove('auth-mode');
-}
 
 function top(){
   $('top').innerHTML=`<div class="brand"><button data-do="home">${logo}Music</button>${btn('back','chevron-left','Go back','',24)}${btn('forward','chevron-right','Go forward','',24)}</div>
     <div class="find">${btn('home','house','Home','homebtn',25,route()==='home')}<label class="searchbox">${svg('search',25)}<input id="query" value="${h(search)}" autocomplete="off" placeholder="What do you want to play?" aria-label="Search music">${btn('browse','panels-top-left','Browse','',23)}</label></div>
-    <div class="profile"><button class="install" data-do="install">${svg('circle-arrow-down',17)}Install App</button>${btn('open:history','history','Listening history','',20)}${avatar()}</div>`;
+    <div class="tools"><button class="install" data-do="install">${svg('circle-arrow-down',17)}Install App</button>${btn('open:history','history','Listening history','',20)}${btn('settings','settings','Settings')}</div>`;
   $('mobile').innerHTML=[['home','house','Home'],['browse','search','Search'],['open:library','library-big','Your Library'],['create','plus','Create']].map(([a,icon,name],i)=>{
     const active=['home','search','library'][i]===route();
     return `<button class="${active?'white':''}" data-do="${a}">${svg(icon,24,i===0&&active)}${name}</button>`;
   }).join('');
 }
-function avatar(){return `<button class="avatar" aria-label="Profile and settings" data-do="settings">${h(((state.name||'')||'Music')[0].toUpperCase())}</button>`}
+
 function library(){
   const ids=values([...state.pins,...state.custom.map(c=>c.id),...state.saved,'liked','youtube','files']);
   let list=ids.map(collection).filter(Boolean).filter(x=>(!libKind||x.kind+'s'===libKind)&&x.name.toLowerCase().includes(libQuery.toLowerCase()));
@@ -513,34 +213,38 @@ function diverse(ids,count=12,maxPerArtist=2){
   }
   return out;
 }
-function favoriteArtists(){
-  const fav=state.favorites.map(id=>artists.find(a=>a.id===id)).filter(Boolean);
-  const rest=artists.filter(a=>!state.favorites.includes(a.id));
-  return [...fav,...rest];
+function suggestions(t,count=6){
+  const blocked=new Set([t.id,...state.queue,...state.recent.slice(0,10),...state.past.slice(0,6)]);
+  return diverse(recs(t).filter(id=>!blocked.has(id)),count,1);
 }
-function home(){
-  const base=['liked','p0','p1','p2','p3','p4','p5','p6','p7','p8','p9','p10','p11'];
-  const pins=values([...state.custom.map(x=>x.id),...state.recent.filter(id=>track(id)?.type==='Music').slice(0,2),...(ytSaved().length?['youtube']:[]),...state.favorites.slice(0,2),...base]).filter(id=>!state.omitted.includes(id)&&item(id)).slice(0,8);
-  const title=state.name&&!['Music Fan','Guest'].includes(state.name)?'Made For '+state.name.split(' ')[0]:'Made For You';
-  const fav=state.favorites[0]&&artists.find(a=>a.id===state.favorites[0]);
-  const favTrack=fav&&catalog.find(t=>t.artistId===fav.id&&!state.hidden.includes(t.id));
-  const favShelf=fav&&favTrack?shelf('Because you like '+fav.name,diverse(recs(favTrack),10,2),'because'):'';
-  return `<div class="quick">${pins.map(id=>tile(item(id))).join('')}</div>`+
-   shelf(title,daily.map(x=>x.id),'daily')+
-   shelf('Picked for you',uniquePicks(),'picks')+
-   favShelf+
-   (state.recent.length?shelf('Recently played',clean(state.recent).filter(id=>!state.omitted.includes(id)),'recents'):'')+
-   shelf('Your favorite artists',favoriteArtists().slice(0,20).map(a=>a.id),'artists')+
-   shelf('More of what you like',['discover','p8','p6','p9','p10','p1','p11','p4'],'more');
-}
-function uniquePicks(){
-  const ids=recs(),seen=new Set(),picks=[];
-  for(const id of ids){
-    const t=track(id),key=t.local?id:(t.artistId||t.artist||t.id);
-    if(!seen.has(key)){picks.push(id);seen.add(key)}
+function home(ranked=recs()){
+  const visible=id=>isSong(id)&&!state.hidden.includes(id)&&!state.omitted.includes(id);
+  const history=state.recent.filter(visible);
+  const lead=track(history[0]||state.likes.find(visible)||ranked.find(visible));
+  const used=new Set(history.slice(0,9));
+  if(lead)used.add(lead.id);
+  function picks(ids){
+    const list=diverse(ids.filter(id=>visible(id)&&!used.has(id)),10,1);
+    list.forEach(id=>used.add(id));
+    return list;
   }
-  return picks.slice(0,12);
+  const related=lead&&history.length?picks(recs(lead)):[];
+  const fresh=id=>!state.plays[id]&&!state.likes.includes(id);
+  const discover=picks([...ranked.filter(fresh),...ranked.filter(id=>!fresh(id))]);
+  const banner=lead?`<section class="spotlight">${art(lead)}
+    <div class="spotcopy"><small>${history.length?'Jump back in':'Song of the day'}</small>
+    <h1>${h(lead.name)}</h1><p>${h(lead.artist)}</p>
+    <div class="spotactions">${playBtn(lead.id)}${heart(lead.id)}${btn('context:'+lead.id,'ellipsis','Song options')}</div></div>
+    ${btn('settings','settings','Settings','mobileprefs')}</section>`:btn('settings','settings','Settings');
+  const shortcuts=values([...state.custom.map(p=>p.id),'liked','p1','p2','p0','p4','p6','p10','p9'])
+    .filter(id=>!state.omitted.includes(id)&&item(id)).slice(0,8);
+  return banner+shelf('Picked for you',discover,'picks')+
+    shelf('Because you played '+(lead?.name||''),related,'because')+
+    shelf('Recently played',history.slice(1,9),'recents')+
+    '<div class="quick">'+shortcuts.map(id=>tile(item(id))).join('')+'</div>'+
+    shelf('Made for you',daily.map(x=>x.id),'daily');
 }
+
 function searchKey(value){
   const q=String(value??'').trim();
   return q.length>=2?q.toLowerCase():'';
@@ -704,6 +408,7 @@ async function saveYTTrack(t){
   library();paintMain();paintYTResults();
 }
 async function removeYTTrack(id){
+  state.onlineHistory=state.onlineHistory.filter(t=>t.id!==id);
   const wasSaved=ytSaved().some(x=>x.id===id);
   state.youtube=ytSaved().filter(x=>x.id!==id);
   await removeTrackEverywhere(id);
@@ -795,7 +500,7 @@ function detail(o){
   const more=o.editable?btn('edit:'+o.id,'pencil','Edit playlist')+btn('addsongs:'+o.id,'list-plus','Add songs'):
     files?btn('import','upload','Import audio'):youtube?btn('ytadd','plus','Add a song'):liked||history?'':artist?`<button class="outline" data-do="save:${o.id}">${state.saved.includes(o.id)?'Following':'Follow'}</button>`:btn('save:'+o.id,state.saved.includes(o.id)?'circle-check':'circle-plus','Save to Your Library',state.saved.includes(o.id)?'green':'',30);
   const count=ids.length;
-  const by=o.artist||(o.editable||liked||files||history||youtube?state.name:'Music');
+  const by=o.artist||(o.editable||liked||files||history||youtube?'You':'Music');
   const artistAlbums=artist?albums.filter(a=>a.artistId===o.id).map(a=>a.id):[];
   const also=artist?shelf('Albums',artistAlbums,'album'):o.kind==='Album'?shelf('More like this',recs(track(ids[0])).slice(0,8),'similar'):o.editable&&count?shelf('Recommended',recs(track(ids[0])).filter(id=>!ids.includes(id)).slice(0,8),'additions'):'';
   const duration=ids.reduce((n,id)=>n+(track(id).duration||0),0);
@@ -815,14 +520,16 @@ function heroImage(o){
 function paintMain(){
   const r=route(),m=$('main'),o=collection(r),section=sections[r.slice(4)];
   m.className=r==='home'?'feed':o?'detail':'other';
-  // Banner backdrop: the cover art of the open playlist/artist/album, or the top favorite artist on Home.
-  const banner=o?heroImage(o):r==='home'?heroImage(artists.find(a=>state.favorites.includes(a.id))):'';
+  const ranked=r==='home'?recs():[];
+  const lead=r==='home'?track([...state.recent,...state.likes,...ranked].find(id=>isSong(id)&&!state.hidden.includes(id)&&!state.omitted.includes(id))):null;
+  const banner=heroImage(o||lead);
+
   m.style.setProperty('--hero-img',banner?'url("'+banner.replace(/"/g,'%22')+'")':'none');
   m.classList.toggle('has-banner',!!banner&&(r==='home'||!!o));
   m.style.setProperty('--color',o?.id==='liked'?'#51379d':'#3b334e');
   if(r==='library'){library();return}
   m.innerHTML=(r!=='home'&&r!=='search'?btn('back','chevron-left','Back','mobileback',26):'')+
-    (r==='home'?home():r==='search'?results():o?detail(o):section?shelf(section.name,section.ids,'expanded',true):home());
+    (r==='home'?home(ranked):r==='search'?results():o?detail(o):section?shelf(section.name,section.ids,'expanded',true):home());
   if(r==='search')syncYTSearch();
 }
 function controls(big=false){
@@ -859,14 +566,16 @@ function side(){
   const el=$('panel');el.hidden=!panel;
   if(!panel)return;
   const t=now();
+  const recommendations=suggestions(t,5);
+  const suggested=(id,i)=>row(id,i,'suggestion');
   const source=t.yt?'Playing online':t.local?'On this device':'Playing';
   el.innerHTML=`<div class="sidehead"><h3>${panel==='queue'?'Queue':'Now Playing'}</h3>${btn('closepanel','x','Close panel')}</div>`+
     (panel==='queue'?`<h4>Now playing</h4>${row(t.id,0,'current')}<div class="sidehead"><h4>Next up</h4><button data-do="clear">Clear queue</button></div>${state.queue.map((id,i)=>row(id,i,'queue')).join('')||'<p>Your queue is empty.</p>'}
-    <h4>Recommended</h4>${recs(t).filter(id=>!state.queue.includes(id)).slice(0,5).map((id,i)=>row(id,i,'current')).join('').replaceAll('data-do="toggle"','data-do="suggest"')}`:
+    <h4>Recommended</h4>${recommendations.map(suggested).join('')}`:
     `<button class="sideart" data-do="expand">${art(t)}</button><div class="bigtitle"><div class="lines"><b>${h(t.name)}</b><small>${h(t.artist)}</small></div>${heart(t.id)}</div>
     <div class="box"><h3>${h(t.album)}</h3><p>${t.yt?'Online':h(t.genre)}</p>
     ${source}${t.yt?option('ytcopy:'+t.id,'link','Copy link'):t.artistId?option('open:'+t.artistId,'user-round','View artist'):''}</div>
-    <div class="sidehead"><h4>Next in queue</h4><button data-do="panel:queue">Open queue</button></div>${state.queue[0]?row(state.queue[0],0,'queue'):''}`);
+    <div class="sidehead"><h4>Next in queue</h4><button data-do="panel:queue">Open queue</button></div>${state.queue[0]?row(state.queue[0],0,'queue'):state.auto?recommendations.slice(0,1).map(suggested).join(''):''}`);
 }
 function tick(){
   const time=ytActive?ytTime():(audio.getAttribute('src')?audio.currentTime:state.position||0);
@@ -890,7 +599,7 @@ function navigate(){
   if(isSong(r)){select(r,[],null,false);full=true;history.replaceState(null,'','#home')}
   if(r==='home')sections={};
   const paint=()=>{render();$('main').scrollTop=0};
-  if(!document.body.classList.contains('auth-mode')&&document.startViewTransition&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+  if(document.startViewTransition&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
     try{document.startViewTransition(paint);return}catch{}
   }
   paint();
@@ -978,15 +687,15 @@ function onYTState(e){
         const saved=ytSaved().find(x=>x.id===t.id);if(saved){saved.duration=t.duration;save()}
       }
     }catch{}
-    if(wasPaused)handlePlay();else playback();
+    if(wasPaused||!recorded)handlePlay();else playback();
   }else if(s===2){ // paused
     if(!ytPaused){
       ytPaused=true;
       // Hidden mobile pages have playback stopped by the embedded player. This is not a user
       // pause (ytWantPlay stays true), so remember where we were and resume when visible again.
       if(document.hidden&&ytWantPlay){
-        ytBgPaused=true;
         const cur=ytTime(),pos=cur>0.25?cur:ytLastPos;
+        ytBgPaused=true;
         if(!(ytResumePos>0.25)||(pos>0.25&&Math.abs(pos-ytResumePos)>1.5))ytResumePos=pos;
       }
       handlePause();
@@ -1070,7 +779,7 @@ function syncYTBox(){
 function loadSong(){
   if(trackUrl){URL.revokeObjectURL(trackUrl);trackUrl=undefined}
   const t=now();
-  const artwork=t.image?[{src:t.image,sizes:'300x300'}]:[{src:'icon512.png',sizes:'512x512',type:'image/png'}];
+  const artwork=t.image?[{src:t.image}]:[{src:'icon512.png',sizes:'512x512',type:'image/png'}];
   const setMeta=()=>{if('mediaSession' in navigator&&'MediaMetadata' in window)navigator.mediaSession.metadata=new MediaMetadata({title:t.name,artist:t.artist,album:t.album,artwork})};
   ytAdvancing=false;
   if(t.yt){
@@ -1092,7 +801,7 @@ function loadSong(){
 function resume(){
   const t=now();
   if(t.yt){
-    ytActive=true;syncYTBox();
+    if(!ytActive)loadSong();
     ytPlay(t);
     return;
   }
@@ -1107,6 +816,10 @@ function select(id,queue,source,autoplay=true,keepPast=true){
   if(keepPast&&state.id!==id)state.past=[state.id,...state.past].slice(0,80);
   state.id=id;state.queue=clean(queue);state.source=source;state.position=0;recorded=false;
   loadSong();save();if(autoplay)resume();playback();
+}
+function playSingle(id){
+  if(state.id===id){if(isPaused())resume();else pauseMedia();return}
+  select(id,state.source==='radio'?exclude(state.queue,id):[],'radio');
 }
 function startList(ids,id,source){
   let list=clean(ids);
@@ -1126,7 +839,7 @@ function next(natural=false){
     const ids=collection(state.source||'')?.ids||[state.id];startList(ids,null,state.source);return;
   }
   if((state.auto||!natural)&&now().type==='Music'){
-    const ids=recs(now());if(ids.length){startList(ids.slice(0,12),null,'radio');return}
+    const [id]=suggestions(now(),1);if(id){select(id,[],'radio');return}
   }
   if(ytActive){ytPause();ytPos=0;ytAt=Date.now();state.position=0;try{ytPlayer&&ytReady&&ytPlayer.seekTo(0,true)}catch{}}
   else{audio.pause();audio.currentTime=0;persistPosition()}
@@ -1143,6 +856,11 @@ function seek(seconds){
 }
 function handlePlay(){
   state.recent=[state.id,...exclude(state.recent,state.id)].slice(0,50);
+  const current=now();
+  if(current.yt&&!current.artistId){
+    // Retain search-result metadata for the banner after a reload, without saving any media.
+    state.onlineHistory=[current,...state.onlineHistory.filter(t=>t.id!==current.id&&state.recent.includes(t.id))];
+  }
   if(!recorded){state.plays[state.id]=(state.plays[state.id]||0)+1;recorded=true}
   save();playback();library();paintMain();
 }
@@ -1164,11 +882,22 @@ setInterval(()=>{
 window.addEventListener('resize',()=>{if(ytActive)syncYTBox()});
 $('expanded').addEventListener('scroll',()=>{if(ytActive&&full)syncYTBox()});
 window.addEventListener('pagehide',persistPosition);
+document.addEventListener('freeze',persistPosition);
+document.addEventListener('error',e=>{
+  const img=e.target;
+  if(!img.matches?.('.art.photo img'))return;
+  const cover=img.parentElement;
+  cover.classList.remove('photo');
+  cover.classList.add('emptyart');
+  cover.innerHTML=svg('music-2',32);
+},true);
 // Online songs in the embedded player are stopped by the browser while a phone tab is in the
 // background. Keep the intended play state and pick up from the saved second when the page is
 // visible again, so returning to the browser continues the song automatically.
 function onVisibilityChange(){
+  clearTimeout(resumeTimer);
   if(document.hidden){
+    persistPosition();
     if(ytActive&&ytLoadedFor===state.id&&!ytPaused){
       const cur=ytTime(),pos=cur>0.25?cur:ytLastPos;
       if(pos>0.25||!ytResumePos)ytResumePos=Math.max(0,pos);
@@ -1176,7 +905,9 @@ function onVisibilityChange(){
     return;
   }
   if(ytActive&&ytLoadedFor===state.id&&ytPaused&&ytWantPlay){
-    setTimeout(()=>{
+    const interruptedId=state.id;
+    resumeTimer=setTimeout(()=>{
+      if(state.id!==interruptedId)return;
       if(document.hidden||!ytActive||ytLoadedFor!==state.id||!ytPaused||!ytWantPlay)return;
       if(!ytBgNotice){ytBgNotice=true;message('Your browser pauses online songs in the background - resuming where you left off')}
       ytPlay(now());playback();
@@ -1297,10 +1028,8 @@ function makePrompt(){
   };
 }
 function settings(){
-  const acc=currentAccount(),guest=isGuest(),label=guest?'Guest':acc?.displayName||acc?.username||state.name;
-  modal('Settings',`<div class="userrow"><span class="avatar">${h((label[0]||'M').toUpperCase())}</span><span class="userinfo"><b>${h(label)}</b><small>${guest?'Guest profile · saved on this device':'@'+h(acc?.username||'')+' · local account'}</small></span>${btn('name','pencil','Edit name')}</div>`+
-    option('taste','heart','Favorite artists · '+state.favorites.length+' selected')+
-    (guest?option('createacct','user-plus','Create an account · keep your library'):'')+
+  modal('Settings',
+
     option('import','upload','Import audio files')+option('open:files','folder-open','Local Files')+
     option('open:history','history','Listening history')+
     option('auto',state.auto?'circle-check':'circle-plus','Autoplay similar songs · '+(state.auto?'On':'Off'))+
@@ -1309,8 +1038,8 @@ function settings(){
     option('ytsettings','play','Online search & playback · '+(ytHasUserKey()?'Official API key':ytServer?'Server search':'Free search (no key)'))+
     option('resetprefs','rotate-ccw','Restore hidden songs and tiles')+
     option('install','circle-arrow-down','Install Music')+option('keys','keyboard','Keyboard shortcuts')+
-    option('signout','log-out','Sign out'+(!guest&&acc?' of @'+acc.username:''))+
-    '<p>Music keeps your library, favorites and listening preferences on this device. Recommendations learn from your favorite artists, likes, plays and genres. Accounts are local to this device and passwords are stored as salted hashes.</p>');
+    '<p>Your library and listening history stay on this device. Likes and plays help choose your recommendations.</p>');
+
 }
 function choices(title,prefix,list){
   modal(title,list.map(v=>option(prefix+':'+v,'chevron-right',v)).join(''));
@@ -1346,7 +1075,7 @@ async function act(spec,el){
     case 'back':if(history.length>1)history.back();else go('home');break;
     case 'forward':history.forward();break;
     case 'browse':search='';go('search');break;
-    case 'open':if(track(id))startList([id,...recs(track(id))],id,null);else go(id);break;
+    case 'open':if(track(id))playSingle(id);else go(id);break;
     case 'collapse':if(mobile())go('library');else $('workspace').classList.toggle('compact');break;
     case 'widen':$('workspace').classList.remove('compact');$('workspace').classList.toggle('widen');break;
     case 'libkind':libKind=libKind===id?'':id;library();break;
@@ -1359,11 +1088,11 @@ async function act(spec,el){
     case 'video':showVideo=!showVideo;playback();break;
     case 'play':
       if(!isPaused()&&(isSong(id)?state.id===id:state.source===id)){pauseMedia();break}
-      if(isSong(id))startList([id,...recs(track(id))],id,null);
+      if(isSong(id))playSingle(id);
       else startList(route()===id&&activeList.length&&collection(id).ids.includes(activeList[0])?activeList:collection(id).ids,null,id);
       break;
-    case 'row':if(id===state.id&&(ytActive||audio.getAttribute('src')))act('toggle');else startList(activeList,id,route());break;
-    case 'ytrow':if(id===state.id){if(isPaused())resume();else pauseMedia()}else startList(ytState.results.map(x=>x.id),id,'ytsearch');break;
+    case 'row':if(route()==='search')playSingle(id);else if(id===state.id&&(ytActive||audio.getAttribute('src')))act('toggle');else startList(activeList,id,route());break;
+    case 'ytrow':playSingle(id);break;
     case 'next':next();break;
     case 'prev':previous();break;
     case 'fast':seek(mediaTime()+15);break;
@@ -1433,12 +1162,7 @@ async function act(spec,el){
     case 'forget':modal('Remove local copy?',option('drop:'+id,'trash-2','Remove '+track(id).name)+option('dismiss','x','Cancel'));break;
     case 'drop':removeFile(id);break;
     case 'settings':settings();break;
-    case 'taste':openTaste('edit');break;
-    case 'createacct':createAccountDialog();break;
-    case 'signout':modal('Sign out?','<p>Your library stays saved on this device'+(isGuest()?'. You can come back anytime with Continue as guest.':'. Sign in again with your username and password.')+'</p>'+option('confirmsignout','log-out','Sign out now')+option('dismiss','x','Cancel'));break;
-    case 'confirmsignout':signOut();break;
-    case 'name':modal('Edit profile','<form id="rename"><input required id="username" aria-label="Name" maxlength="32" value="'+h(state.name)+'"><button class="primary">Save</button></form>');
-      $('rename').onsubmit=e=>{e.preventDefault();state.name=$('username').value.trim()||'Music Fan';dialog.close();save();render()};break;
+
     case 'auto':state.auto=!state.auto;settings();break;
     case 'speed':choices('Playback speed','rate',['0.75','1','1.25','1.5','1.75','2']);break;
     case 'rate':
@@ -1501,7 +1225,7 @@ async function localLibrary(){
   state.custom=state.custom.filter(p=>p&&p.id&&Array.isArray(p.ids)).map(p=>({...p,ids:clean(p.ids)}));
   if(!track(state.id)){state.id=catalog[0].id;state.position=0}
   if(state.source&&!isSong(state.source)&&!collection(state.source))state.source='p0';
-  if(!saved.id)state.queue=collection('p0').ids.slice(1);
+  if(!saved.id)state.id=recs()[0]||catalog[0].id;
   navigate();
 }
 async function removeFile(id){
@@ -1634,7 +1358,7 @@ if(/^https?:$/.test(location.protocol)&&location.hostname!=='music.invalid'&&!lo
 }
 function rippleAt(e){
   if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
-  const b=e.target.closest('button,[data-do],[data-auth],[data-taste]');
+  const b=e.target.closest('button,[data-do]');
   if(!b||b.disabled)return;
   const r=b.getBoundingClientRect(),size=Math.max(r.width,r.height)*1.6;if(!size)return;
   const s=document.createElement('span');s.className='ripple';s.style.width=s.style.height=size+'px';
@@ -1643,16 +1367,11 @@ function rippleAt(e){
   if(navigator.vibrate&&e.pointerType==='touch'){try{navigator.vibrate(6)}catch{}}
 }
 document.addEventListener('pointerdown',rippleAt,{passive:true});
-$('auth')?.addEventListener('click',handleAuthClick);
-$('auth')?.addEventListener('submit',e=>{if(e.target.id==='authform'){e.preventDefault();handleAuthSubmit(e.target)}});
-$('auth')?.addEventListener('input',()=>{const er=$('autherror');if(er&&er.textContent){er.textContent='';er.classList.remove('show','pop')}});
-$('taste')?.addEventListener('click',handleTasteClick);
-$('taste')?.addEventListener('input',handleTasteInput);
 async function boot(){
-  if(session&&session.type==='account'&&!accounts[session.id])setSession(null);
-  if(!session){showWelcome(Object.keys(accounts).length?'login':'create');return}
-  await activateProfile(session.type==='guest'?GUEST_ID:session.id,{fresh:false});
+  loadLibrary();
+  syncTracks();
+  await localLibrary();
+  save();
 }
 boot();
 })();
-
