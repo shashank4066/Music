@@ -117,7 +117,7 @@ test('A cold service worker caches the complete app and serves it without a netw
   assert.equal((await read('api/youtube/../../secrets')).status,403);
   assert.equal((await read('api/other')).status,403);
   assert.equal((await read('sans.woff2',{Range:'bytes=12-20'})).status,206);
-  assert.equal(source('sw.js').includes("prefix+'2.0.0'"),true);
+  assert.equal(source('sw.js').includes("prefix+'2.2.0'"),true);
 });
 
 test('iTunes helpers normalize preview clips and search URLs',()=>{
@@ -393,7 +393,7 @@ test('shareBase falls back to lofimusic.in for local/native hosts and preserves 
   const html=source('index.html');
   assert.ok(html.includes('<link rel="canonical" href="https://lofimusic.in/">'));
   assert.ok(html.includes('<meta property="og:url" content="https://lofimusic.in/">'));
-  assert.ok(source('sw.js').includes("prefix+'2.0.0'"));
+  assert.ok(source('sw.js').includes("prefix+'2.2.0'"));
 });
 
 test('Mobile background interruptions resume online songs from the saved spot',()=>{
@@ -493,4 +493,18 @@ test('Next picks exclude the queue, recent songs, duplicates, hidden songs and r
   assert.equal(ids.length,6);
   assert.ok(!tracks.slice(0,5).some(t=>ids.includes(t.id)));
   assert.equal(new Set(ids.map(id=>track(id).artistId)).size,6);
+});
+
+test('Large artwork prefers a high-resolution image and falls back to the supplied thumbnail',()=>{
+  const app=source('app.js');
+  const src=app.slice(app.indexOf('const resolvedCovers='),app.indexOf("document.addEventListener('load',e=>",app.indexOf('const resolvedCovers=')));
+  const ctx={itunesArtwork:itunes.itunesArtwork};
+  vm.runInNewContext(src,ctx);
+  const original=data.catalog[0].image;
+  const sizes=ctx.coverSources(original);
+  assert.deepEqual([...sizes].map(url=>url.split('/').pop()),['maxresdefault.jpg','sddefault.jpg','hqdefault.jpg','mqdefault.jpg']);
+  const img={dataset:{original},src:sizes[0],getAttribute(){return this.src}};
+  for(const url of sizes.slice(1)){ctx.tryNextCover(img);assert.equal(img.src,url)}
+  assert.deepEqual([...ctx.coverSources('blob:local')],['blob:local']);
+  assert.match(ctx.coverSources('https://is1-ssl.mzstatic.com/image/thumb/300x300bb.jpg')[0],/1200x1200bb\.jpg$/);
 });
