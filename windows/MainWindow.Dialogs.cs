@@ -164,7 +164,7 @@ namespace MusicDesktop
             TextBlock about = Theme.Label("A native WPF app with a local catalog, playlists and personalized mixes. Online songs play in full through the official embedded YouTube IFrame Player; local MP3, M4A, WAV, FLAC, OGG and OPUS files stream straight from your disk.", 13.5, Theme.Muted, FontWeights.Normal, true);
             about.Margin = new Thickness(0, 8, 0, 0);
             aboutBody.Children.Add(about);
-            root.Children.Add(SettingsSection("About", "Version 2.1", aboutBody));
+            root.Children.Add(SettingsSection("About", "Version 2.2", aboutBody));
 
             return root;
         }

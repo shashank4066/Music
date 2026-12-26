@@ -390,57 +390,61 @@ namespace MusicDesktop
             lock (imageLoading) imageLoading.Clear();
         }
 
-        public static ImageSource GetImage(string url)
+        static IEnumerable<string> ArtworkSources(string url, bool large)
+        {
+            if (large && url.StartsWith("https://i.ytimg.com/vi/", StringComparison.OrdinalIgnoreCase))
+            {
+                string prefix = url.Substring(0, url.LastIndexOf('/') + 1);
+                foreach (string size in new[] { "maxresdefault", "sddefault", "hqdefault" })
+                    yield return prefix + size + ".jpg";
+            }
+            yield return url;
+        }
+
+        public static ImageSource GetImage(string url, bool large = false)
         {
             if (string.IsNullOrEmpty(url)) return null;
-            ImageSource cached = CachedImage(url);
+            string key = large ? "large:" + url : url;
+            ImageSource cached = CachedImage(key);
             if (cached != null) return cached;
-            bool start = false;
-            lock (imageLoading) { if (!imageLoading.Contains(url)) { imageLoading.Add(url); start = true; } }
-            if (!start) return null;
+            lock (imageLoading) { if (!imageLoading.Add(key)) return null; }
             Task.Run(async () =>
             {
                 try
                 {
-                    byte[] bytes = null;
-                    string cacheFile = "";
-                    try
-                    {
-                        Directory.CreateDirectory(MusicApp.ArtCacheDir);
-                        cacheFile = System.IO.Path.Combine(MusicApp.ArtCacheDir, MusicApp.Hash(url) + ".img");
-                        if (File.Exists(cacheFile)) bytes = File.ReadAllBytes(cacheFile);
-                    }
-                    catch { }
-                    if (bytes == null)
+                    foreach (string source in ArtworkSources(url, large))
                     {
                         try
                         {
-                            bytes = await imgHttp.GetByteArrayAsync(url).ConfigureAwait(false);
-                            if (bytes != null && bytes.Length > 200 && cacheFile != "") { try { File.WriteAllBytes(cacheFile, bytes); } catch { } }
-                        }
-                        catch { bytes = null; }
-                    }
-                    if (bytes != null && bytes.Length > 0)
-                    {
-                        using (MemoryStream ms = new MemoryStream(bytes))
-                        {
+                            string file = System.IO.Path.Combine(MusicApp.ArtCacheDir, MusicApp.Hash(source) + ".img");
+                            byte[] bytes = null;
+                            try { if (File.Exists(file)) bytes = File.ReadAllBytes(file); } catch { }
+                            bool downloaded = bytes == null;
+                            if (downloaded) bytes = await imgHttp.GetByteArrayAsync(source).ConfigureAwait(false);
                             BitmapImage bmp = new BitmapImage();
-                            bmp.BeginInit();
-                            bmp.CacheOption = BitmapCacheOption.OnLoad;
-                            bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-                            bmp.StreamSource = ms;
-                            bmp.EndInit();
-                            bmp.Freeze();
+                            using (MemoryStream ms = new MemoryStream(bytes))
+                            {
+                                bmp.BeginInit();
+                                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                                bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+                                bmp.StreamSource = ms;
+                                bmp.EndInit();
+                                bmp.Freeze();
+                            }
+                            // Some missing image sizes return a tiny placeholder with HTTP 200.
+                            if (large && bmp.PixelWidth <= 120 && source != url) continue;
+                            if (downloaded) { try { File.WriteAllBytes(file, bytes); } catch { } }
                             lock (imageCache)
                             {
-                                if (imageCache.Count > 500) imageCache.Clear();
-                                imageCache[url] = bmp;
+                                if (imageCache.Count >= 160) imageCache.Clear();
+                                imageCache[key] = bmp;
                             }
+                            break;
                         }
+                        catch { /* Try the next available size. */ }
                     }
                 }
-                catch { }
-                finally { lock (imageLoading) { imageLoading.Remove(url); } }
+                finally { lock (imageLoading) imageLoading.Remove(key); }
             });
             return null;
         }
@@ -467,16 +471,19 @@ namespace MusicDesktop
         public static void SetArt(Border b, string url, string placeholderIcon = null, double iconSize = 34)
         {
             if (b == null || string.IsNullOrEmpty(url)) return;
-            ImageSource src = GetImage(url);
+            bool large = double.IsNaN(b.Width) || b.Width >= 168;
+            string key = large ? "large:" + url : url;
+            RenderOptions.SetBitmapScalingMode(b, BitmapScalingMode.HighQuality);
+            ImageSource src = GetImage(url, large);
             if (src != null) { ApplyArt(b, src); return; }
             b.Tag = url;
-            ImageSource known = CachedImage(url);
+
             Task.Run(async () =>
             {
                 // Poll briefly for the shared loader to finish (it is started by GetImage).
                 for (int i = 0; i < 200; i++)
                 {
-                    ImageSource s = CachedImage(url);
+                    ImageSource s = CachedImage(key);
                     if (s != null)
                     {
                         try
@@ -489,9 +496,58 @@ namespace MusicDesktop
                         catch { }
                         return;
                     }
+                    lock (imageLoading) { if (!imageLoading.Contains(key) && CachedImage(key) == null) return; }
                     await Task.Delay(120).ConfigureAwait(false);
                 }
             });
+        }
+
+        // Ask Windows for embedded album artwork, without accepting a generic file icon.
+        [System.Runtime.InteropServices.ComImport]
+        [System.Runtime.InteropServices.Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b")]
+        [System.Runtime.InteropServices.InterfaceType(System.Runtime.InteropServices.ComInterfaceType.InterfaceIsIUnknown)]
+        interface IShellItemImageFactory
+        {
+            [System.Runtime.InteropServices.PreserveSig]
+            int GetImage(System.Drawing.Size size, uint flags, out IntPtr bitmap);
+        }
+
+        [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true)]
+        static extern int SHCreateItemFromParsingName(string path, IntPtr context, ref Guid id,
+            [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Interface)] out IShellItemImageFactory factory);
+
+        [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+        static extern bool DeleteObject(IntPtr bitmap);
+
+        public static async void LoadLocalCover(Border target, string path)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            target.Tag = path;
+            try
+            {
+                ImageSource image = await Task.Run<ImageSource>(() =>
+                {
+                    Guid id = typeof(IShellItemImageFactory).GUID;
+                    IShellItemImageFactory factory = null;
+                    IntPtr bitmap = IntPtr.Zero;
+                    try
+                    {
+                        if (SHCreateItemFromParsingName(path, IntPtr.Zero, ref id, out factory) != 0) return null;
+                        if (factory.GetImage(new System.Drawing.Size(1200, 1200), 0x08, out bitmap) != 0 || bitmap == IntPtr.Zero) return null;
+                        BitmapSource src = System.Windows.Interop.Imaging.CreateBitmapSourceFromHBitmap(bitmap, IntPtr.Zero,
+                            Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                        src.Freeze();
+                        return src;
+                    }
+                    finally
+                    {
+                        if (bitmap != IntPtr.Zero) DeleteObject(bitmap);
+                        if (factory != null) System.Runtime.InteropServices.Marshal.ReleaseComObject(factory);
+                    }
+                });
+                if (image != null && target.Tag as string == path) ApplyArt(target, image);
+            }
+            catch { /* A missing shell thumbnail provider leaves the music icon visible. */ }
         }
 
         static void ApplyArt(Border b, ImageSource src)

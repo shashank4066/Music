@@ -271,10 +271,12 @@ namespace MusicDesktop
             return output.Take(12).ToList();
         }
 
-        public static List<string> Suggestions(Track anchor)
+        public static List<string> Suggestions(Track anchor) { return Suggestions(anchor, 6); }
+
+        public static List<string> Suggestions(Track anchor, int count)
         {
             HashSet<string> skip = new HashSet<string>(S.queue.Concat(S.recent.Take(10)).Concat(S.past.Take(6)));
-            return Diverse(RecsFor(anchor).Where(id => !skip.Contains(id)), 6, 1);
+            return Diverse(RecsFor(anchor).Where(id => !skip.Contains(id)), count, 1);
         }
         public static HomeData Home()
         {

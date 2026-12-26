@@ -23,7 +23,7 @@ namespace MusicDesktop
     public partial class MainWindow : Window
     {
         // ---- Layout ----
-        Grid RootGrid, MainAreaGrid, ContentWrap;
+        Grid RootGrid, MainAreaGrid, ContentWrap, ListeningView;
         StackPanel Content, SidebarLibrary, NavPanel, RightPanelContent;
         ScrollViewer ContentScroll;
         Border Sidebar, PlayerBar, RightPanel, VideoPanel, ToastBorder, ModalCard;
@@ -219,6 +219,9 @@ namespace MusicDesktop
             RightPanel = BuildRightPanel();
             Ui.Place(RightPanel, 2, 0);
             MainAreaGrid.Children.Add(RightPanel);
+            ListeningView = new Grid { Visibility = Visibility.Collapsed };
+            Ui.Place(ListeningView, 0, 0, 3);
+            MainAreaGrid.Children.Add(ListeningView);
 
             PlayerBar = BuildPlayerBar();
 
@@ -353,7 +356,7 @@ namespace MusicDesktop
             g.Children.Add(left);
 
             // search box
-            Border box = new Border { Height = 46, MaxWidth = 520, Background = new SolidColorBrush(Color.FromRgb(0x24, 0x24, 0x24)), CornerRadius = new CornerRadius(23), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Width = 480 };
+            Border box = new Border { Height = 46, MaxWidth = 520, Background = new SolidColorBrush(Color.FromRgb(0x24, 0x24, 0x24)), CornerRadius = new CornerRadius(23), HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 12, 0) };
             Grid bg = new Grid();
             Ui.SetColumns(bg, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto);
             UIElement sIcon = Theme.Icon("search", 20, Theme.Muted, 2);
@@ -710,6 +713,7 @@ namespace MusicDesktop
 
         void FocusSearch()
         {
+            if (panel == "now") OpenPanel("now");
             SearchBox.Focus();
             SearchBox.SelectAll();
         }
@@ -720,6 +724,7 @@ namespace MusicDesktop
 
         void Navigate(string r, bool pushHistory = true, bool animate = true)
         {
+            if (panel == "now") panel = "";
             if (r == null) r = "home";
             if (pushHistory)
             {
@@ -754,6 +759,7 @@ namespace MusicDesktop
         void OpenPanel(string which)
         {
             panel = panel == which ? "" : which;
+            if (panel == "now" && showVideo) { showVideo = false; UpdateVideoPanel(); }
             UpdateRightPanel();
             UpdatePlayerBar();
         }
@@ -1438,6 +1444,7 @@ namespace MusicDesktop
             Track t = Current;
             AppState s = State;
             // art + text
+            BarArt.Tag = null;
             BarArt.Child = null;
             BarArt.Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x2A));
             if (!string.IsNullOrEmpty(t.image))
@@ -1531,6 +1538,7 @@ namespace MusicDesktop
             Track t = Current;
             bool online = !t.IsLocal && !string.IsNullOrEmpty(t.yt);
             if (!online) { showVideo = false; UpdateVideoPanel(); return; }
+            if (panel == "now") OpenPanel("now");
             showVideo = !showVideo;
             UpdateVideoPanel();
             UpdatePlayerBar();
@@ -1561,15 +1569,17 @@ namespace MusicDesktop
         {
             if (RightPanel == null || RightPanelContent == null) return;
             TextBlock title = RightPanel.Tag as TextBlock;
-            bool open = panel == "queue" || panel == "now";
+            bool open = panel == "queue";
+            ListeningView.Children.Clear();
+            ListeningView.Visibility = panel == "now" ? Visibility.Visible : Visibility.Collapsed;
+            if (panel == "now") BuildNowPanel(Current);
             RightPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
             if (MainAreaGrid.ColumnDefinitions.Count >= 3) MainAreaGrid.ColumnDefinitions[2].Width = new GridLength(open ? 360 : 0);
             if (!open) return;
             if (title != null) title.Text = panel == "queue" ? "Queue" : "Now Playing";
             RightPanelContent.Children.Clear();
             Track t = Current;
-            if (panel == "queue") BuildQueuePanel(t);
-            else BuildNowPanel(t);
+            BuildQueuePanel(t);
         }
 
         void BuildQueuePanel(Track t)
@@ -1616,8 +1626,8 @@ namespace MusicDesktop
             main.Click += (s, e) =>
             {
                 if (queueIndex >= 0) JumpQueue(queueIndex);
-                else if (current) { }
-                else Enqueue(t.id, true);
+                else if (current) TogglePlay();
+                else PlayTrack(t.id, State.queue.ToList(), "radio");
             };
             g.Children.Add(main);
             Button action = null;
@@ -1641,56 +1651,91 @@ namespace MusicDesktop
 
         void BuildNowPanel(Track t)
         {
-            AppState s = State;
-            Border art = Theme.Art(t.image, 312, 312, 10, t.IsLocal ? "file-audio-2" : "music-2", 70);
+            Grid grid = ListeningView;
+            grid.Background = new LinearGradientBrush(Color.FromRgb(45, 38, 65), Color.FromRgb(12, 13, 17), 32);
+            Grid stage = new Grid { Margin = new Thickness(32, 16, 32, 28) };
+            Ui.SetColumns(stage, new GridLength(1.65, GridUnitType.Star), new GridLength(1, GridUnitType.Star));
+            Ui.SetRows(stage, GridLength.Auto, new GridLength(1, GridUnitType.Star));
+            grid.Children.Add(stage);
+            Grid top = new Grid { Margin = new Thickness(0, 0, 0, 14) };
+            Ui.Place(top, 0, 0, 2);
+            stage.Children.Add(top);
+            Button close = Theme.IconBtn("chevron-down", 25, "Close Now Playing (Esc)", () => OpenPanel("now"));
+            close.HorizontalAlignment = HorizontalAlignment.Left;
+            top.Children.Add(close);
+            TextBlock heading = Theme.Label("Now Playing", 17, Theme.TextBrush, FontWeights.SemiBold);
+            heading.HorizontalAlignment = HorizontalAlignment.Center;
+            heading.VerticalAlignment = VerticalAlignment.Center;
+            top.Children.Add(heading);
+            Button queue = SmallPillButton("list-music", "Queue", () => OpenPanel("queue"));
+            queue.HorizontalAlignment = HorizontalAlignment.Right;
+            top.Children.Add(queue);
+
+            Grid left = new Grid { Margin = new Thickness(0, 0, 32, 0) };
+            Ui.SetRows(left, new GridLength(1, GridUnitType.Star), GridLength.Auto);
+            Ui.Place(left, 0, 1);
+            stage.Children.Add(left);
+            Grid space = new Grid { ClipToBounds = true };
+            left.Children.Add(space);
+            Border art = Theme.Art(t.image, double.NaN, double.NaN, 16, t.IsLocal ? "file-audio-2" : "music-2", 90);
             art.HorizontalAlignment = HorizontalAlignment.Center;
-            art.Margin = new Thickness(0, 6, 0, 16);
-            RightPanelContent.Children.Add(art);
-            Grid titleRow = new Grid();
-            Ui.SetColumns(titleRow, new GridLength(1, GridUnitType.Star), GridLength.Auto);
-            StackPanel lines = new StackPanel();
-            lines.Children.Add(Theme.Label(t.name, 21, Theme.TextBrush, FontWeights.Bold, true));
-            TextBlock artist = Theme.Label(t.artist, 15, Theme.Muted);
-            artist.Margin = new Thickness(0, 4, 0, 0);
-            lines.Children.Add(artist);
-            titleRow.Children.Add(lines);
-            bool liked = s.likes.Contains(t.id);
-            Button heart = Theme.IconBtn("heart", 22, liked ? "Remove from Liked Songs" : "Add to Liked Songs", () => ToggleLike(t.id), liked ? Theme.Green : Theme.Muted);
-            heart.Content = Theme.Icon("heart", 22, liked ? Theme.Green : Theme.Muted, 2, liked);
-            Ui.Place(heart, 1, 0);
-            titleRow.Children.Add(heart);
-            RightPanelContent.Children.Add(titleRow);
+            art.VerticalAlignment = VerticalAlignment.Center;
+            double ratio = !string.IsNullOrEmpty(t.yt) ? 16.0 / 9 : 1;
+            space.SizeChanged += (sender, args) =>
+            {
+                art.Width = Math.Min(args.NewSize.Width, args.NewSize.Height * ratio);
+                art.Height = art.Width / ratio;
+            };
+            if (t.IsLocal && string.IsNullOrEmpty(t.image)) Theme.LoadLocalCover(art, t.path);
+            space.Children.Add(art);
+            StackPanel details = new StackPanel { Margin = new Thickness(0, 15, 0, 0) };
+            Ui.Place(details, 0, 1);
+            left.Children.Add(details);
+            TextBlock name = Theme.Label(t.name, 32, Theme.TextBrush, FontWeights.Bold);
+            name.ToolTip = t.name;
+            details.Children.Add(name);
+            details.Children.Add(Theme.Label(t.artist, 19, Theme.Muted));
+            WrapPanel actions = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
+            if (!string.IsNullOrEmpty(t.yt))
+            {
+                actions.Children.Add(SmallPillButton("video", "Show video", ToggleVideo));
+                actions.Children.Add(SmallPillButton("link", "Copy link", () => CopyLink(t.yt)));
+            }
+            if (!string.IsNullOrEmpty(t.artistId))
+                actions.Children.Add(SmallPillButton("user-round", "View artist", () => Navigate(t.artistId)));
+            details.Children.Add(actions);
 
-            Border info = Ui.Card(new StackPanel(), new SolidColorBrush(Color.FromRgb(0x22, 0x22, 0x22)), new Thickness(16, 14, 16, 14), 10);
-            StackPanel infoStack = new StackPanel();
-            infoStack.Children.Add(Theme.Label(t.album, 15, Theme.TextBrush, FontWeights.SemiBold));
-            infoStack.Children.Add(Theme.Label(t.IsLocal ? "Local file • " + t.genre : (string.IsNullOrEmpty(t.yt) ? t.genre : "Online • YouTube"), 12.5, Theme.Muted));
-            StackPanel actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
-            if (!t.IsLocal && !string.IsNullOrEmpty(t.yt))
+            Grid queueArea = new Grid();
+            Ui.SetRows(queueArea, GridLength.Auto, new GridLength(1, GridUnitType.Star));
+            Border card = new Border { Background = new SolidColorBrush(Color.FromArgb(165, 12, 13, 17)),
+                CornerRadius = new CornerRadius(18), Padding = new Thickness(20), Child = queueArea };
+            Ui.Place(card, 1, 1);
+            stage.Children.Add(card);
+            queueArea.Children.Add(Theme.Label("Up next", 23, Theme.TextBrush, FontWeights.Bold));
+            StackPanel rows = new StackPanel();
+            ScrollViewer scroll = Theme.Scroll(rows);
+            Ui.Place(scroll, 0, 1);
+            queueArea.Children.Add(scroll);
+            if (State.queue.Count > 0)
             {
-                actions.Children.Add(SmallPillButton(showVideo ? "video-off" : "video", showVideo ? "Hide video" : "Show video", () => ToggleVideo()));
-                Button copy = SmallPillButton("link", "Copy link", () => CopyLink(t.yt));
-                copy.Margin = new Thickness(8, 0, 0, 0);
-                actions.Children.Add(copy);
+                rows.Children.Add(SectionLabelWithAction("In your queue", "Clear", ClearQueue));
+                for (int i = 0; i < State.queue.Count; i++)
+                {
+                    Track item = MusicApp.Track(State.queue[i]);
+                    if (item != null) rows.Children.Add(BuildQueueRow(item, i, true, false));
+                }
             }
-            if (!string.IsNullOrEmpty(t.artistId) && MusicApp.Catalog.artists.Any(a => a.id == t.artistId))
+            rows.Children.Add(SectionLabelWithAction("Recommended", State.auto ? "Autoplay on" : "Autoplay off", () =>
             {
-                Button viewArtist = SmallPillButton("user-round", "View artist", () => Navigate(t.artistId));
-                viewArtist.Margin = new Thickness(8, 0, 0, 0);
-                actions.Children.Add(viewArtist);
-            }
-            infoStack.Children.Add(actions);
-            info.Child = infoStack;
-            info.Margin = new Thickness(0, 16, 0, 10);
-            RightPanelContent.Children.Add(info);
-
-            RightPanelContent.Children.Add(SectionLabelWithAction("Next in queue", "Open queue", () => OpenPanel("queue")));
-            if (s.queue.Count > 0)
+                State.auto = !State.auto;
+                SaveNow();
+                UpdateRightPanel();
+            }));
+            foreach (string id in CatalogService.Suggestions(t, 14))
             {
-                Track nt = MusicApp.Track(s.queue[0]);
-                if (nt != null) RightPanelContent.Children.Add(BuildQueueRow(nt, 0, false, false));
+                Track suggestion = MusicApp.Track(id);
+                if (suggestion != null) rows.Children.Add(BuildQueueRow(suggestion, -1, false, false));
             }
-            else RightPanelContent.Children.Add(Theme.Label("Your queue is empty — music will keep going with recommended songs.", 13, Theme.Muted, FontWeights.Normal, true));
         }
 
         Button SmallPillButton(string icon, string text, Action click)
