@@ -591,6 +591,7 @@ namespace MusicDesktop
         {
             if (MusicApp.Settings.maximized) WindowState = WindowState.Maximized;
             SetupTray();
+            CheckForUpdates(false);
             InitPlayback();
             RenderAll(false);
             tickTimer.Start();
@@ -1378,14 +1379,16 @@ namespace MusicDesktop
 
         void OnEngineFailed(string message)
         {
+            string failedId=Engine.CurrentTrackId;
             Dispatcher.BeginInvoke(new Action(() =>
             {
+                if (State.id!=failedId) return;
                 Toast(message);
                 AppState s = State;
                 if (s.queue.Count > 0)
                 {
                     string nextId = s.queue[0];
-                    string msg = message + " Trying another result…";
+                    string msg = message + " Playing the next song.";
                     Toast(msg);
                     PlayTrack(nextId, s.queue.Skip(1).ToList(), s.source, true, true);
                 }

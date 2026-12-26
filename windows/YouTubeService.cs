@@ -199,7 +199,7 @@ namespace MusicDesktop
 
         static string OfficialSearchUrl(string term, string key, int limit)
         {
-            return "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoCategoryId=10&maxResults=" + limit
+            return "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoCategoryId=10&videoEmbeddable=true&videoSyndicated=true&maxResults=" + limit
                 + "&q=" + Uri.EscapeDataString(term) + "&key=" + Uri.EscapeDataString(key);
         }
 

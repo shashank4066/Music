@@ -58,6 +58,8 @@ $refs = @(
     (Join-Path $fx 'System.Xaml.dll'),
     (Join-Path $fx 'System.Web.Extensions.dll'),
     (Join-Path $fx 'System.Net.Http.dll'),
+    (Join-Path $fx 'System.IO.Compression.dll'),
+    (Join-Path $fx 'System.IO.Compression.FileSystem.dll'),
     (Join-Path $fx 'System.Drawing.dll'),
     (Join-Path $fx 'System.Windows.Forms.dll'),
     (Join-Path $wpf 'WindowsBase.dll'),
@@ -86,6 +88,7 @@ $argList += $sources
 if ($LASTEXITCODE) { throw 'Compilation failed' }
 
 # ---- Assemble the portable app folder ----
+Set-Content -LiteralPath "$Output\build.txt" -Value ([int]$env:GITHUB_RUN_NUMBER) -Encoding Ascii
 Copy-Item (Join-Path $root 'windows\player.html') $Output -Force
 Copy-Item $wvCore, $wvWpf, $wvLoader $Output -Force
 foreach ($f in @('LICENSE.txt','NOTICE.txt')) {

@@ -10,6 +10,7 @@ namespace MusicDesktop
         [STAThread]
         public static void Main(string[] args)
         {
+            if (args.Length==2 && args[0]=="--apply-update") { AppUpdate.Apply(args[1]); return; }
             bool created = false;
             Mutex mutex = new Mutex(true, "Local\\MusicDesktop.SingleInstance", out created);
             EventWaitHandle activate = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\MusicDesktop.Activate");

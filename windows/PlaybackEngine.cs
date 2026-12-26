@@ -143,6 +143,7 @@ namespace MusicDesktop
         public void Play(Track t, double start)
         {
             if (t == null) return;
+            ResetRecovery();
             wantPlay = true; playing = true; endedHandled = false;
             trackId = t.id;
             pos = Math.Max(0, start);
@@ -177,7 +178,7 @@ namespace MusicDesktop
         public void PreparePaused(Track t, double start)
         {
             if (t == null) return;
-            endedHandled = false; playing = false; wantPlay = false;
+            ResetRecovery(); endedHandled = false; playing = false; wantPlay = false;
             trackId = t.id;
             dur = t.duration > 0 ? t.duration : 0;
             pos = Math.Max(0, start);
@@ -205,6 +206,7 @@ namespace MusicDesktop
 
         public void Pause()
         {
+            if (searching) ResetRecovery();
             if (kind == "") return;
             wantPlay = false;
             if (playing) { playing = false; Raise(PlayingChanged, false); }
@@ -245,6 +247,7 @@ namespace MusicDesktop
 
         public void Stop()
         {
+            ResetRecovery();
             kind = ""; trackId = ""; videoId = ""; localToken = "";
             wantPlay = false; playing = false;
             Send(Cmd("ytStop"));
@@ -363,16 +366,56 @@ namespace MusicDesktop
             Raise(EndReached);
         }
 
-        void OnYtError(Dictionary<string, object> msg)
+        int request;
+        Queue<string> alternatives;
+        bool searching;
+        void ResetRecovery() { request++; alternatives = null; searching = false; }
+        static string Key(string value) { return Regex.Replace((value ?? "").ToLowerInvariant(), @"[^\p{L}\p{N}]", ""); }
+        async Task<Queue<string>> Alternatives(Track track)
+        {
+            var ids = new Queue<string>();
+            if (track == null || track.artist == "Online" || Key(track.name)=="" || Key(track.artist)=="") return ids;
+            if (track.yt == "PWgvGjAhvIw") { ids.Enqueue("jyyt0T-4dc4"); ids.Enqueue("M2l6Q3HdUXU"); return ids; }
+            try {
+                var search = YouTubeService.Search(track.artist + " " + track.name + " official audio", MusicApp.State.ytApiKey);
+                if (await Task.WhenAny(search, Task.Delay(5000)) != search) return ids;
+                foreach (var hit in await search) {
+                    if (hit.yt != track.yt && Regex.IsMatch(hit.yt ?? "", @"^[\w-]{11}$") && !ids.Contains(hit.yt)
+                        && Key(hit.name)==Key(track.name) && Regex.Replace(Key(hit.artist), "(vevo|topic)$", "")==Key(track.artist)
+                        && (hit.duration<=0 || track.duration<=0 || Math.Abs(hit.duration-track.duration)<45)) ids.Enqueue(hit.yt);
+                    if (ids.Count==2) break;
+                }
+            } catch (Exception ex) { MusicApp.Log("Alternative lookup: "+ex.GetType().Name); }
+            return ids;
+        }
+        async void OnYtError(Dictionary<string, object> msg)
         {
             if (kind != "yt") return;
             string vid = Str(msg, "videoId");
             if (!string.IsNullOrEmpty(vid) && vid != videoId) return;
             int code = (int)Num(msg, "code", 0);
+            if (!wantPlay || searching) return;
+            if (code==100 || code==101 || code==150) {
+                if (alternatives==null) {
+                    int ticket=request;
+                    searching=true;
+                    var matches=await Alternatives(MusicApp.Track(trackId));
+                    if (ticket!=request) return;
+                    searching=false;
+                    if (!wantPlay || kind!="yt") return;
+                    alternatives=matches;
+                }
+                if (alternatives.Count>0) {
+                    videoId=alternatives.Dequeue();
+                    pos=0; endedHandled=false;
+                    Send(Cmd("ytPlay","videoId",videoId,"start",0,"autoplay",true));
+                    return;
+                }
+            }
             MusicApp.Log("ytError code=" + code + " vid=" + vid + " msg=" + Str(msg, "message"));
             playing = false; wantPlay = false;
             string text;
-            if (code == 101 || code == 150) text = "This video cannot be embedded.";
+            if (code == 101 || code == 150) text = "No playable version was found for this song.";
             else if (code == 100) text = "This video is unavailable.";
             else if (code == 2) text = "This video is not playable here.";
             else if (code == 5) text = "The YouTube player could not play this video.";

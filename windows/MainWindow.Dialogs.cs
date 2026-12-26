@@ -156,7 +156,7 @@ namespace MusicDesktop
             clearArt.Padding = new Thickness(16, 9, 16, 9); clearArt.Margin = new Thickness(10, 0, 0, 0);
             dataBtns.Children.Add(clearArt);
             dataBody.Children.Add(dataBtns);
-            root.Children.Add(SettingsSection("Your data", "Nothing leaves this device except search requests and artwork loading.", dataBody));
+            root.Children.Add(SettingsSection("Your data", "Your library stays on this device. Music checks GitHub for updates.", dataBody));
 
             // ---- About ----
             StackPanel aboutBody = new StackPanel();
@@ -164,7 +164,8 @@ namespace MusicDesktop
             TextBlock about = Theme.Label("A native WPF app with a local catalog, playlists and personalized mixes. Online songs play in full through the official embedded YouTube IFrame Player; local MP3, M4A, WAV, FLAC, OGG and OPUS files stream straight from your disk.", 13.5, Theme.Muted, FontWeights.Normal, true);
             about.Margin = new Thickness(0, 8, 0, 0);
             aboutBody.Children.Add(about);
-            root.Children.Add(SettingsSection("About", "Version 2.2", aboutBody));
+            aboutBody.Children.Add(Theme.MakeButton(PillText("rotate-ccw", "Check for updates"), "Check for updates", () => CheckForUpdates(true), Theme.OutlinePill));
+            root.Children.Add(SettingsSection("About", "Version 2.3", aboutBody));
 
             return root;
         }
