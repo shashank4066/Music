@@ -1,15 +1,15 @@
 /*
- * Music for Linux: a GTK 3 + WebKitGTK window around the same web app used on the web and on
- * phones. A tiny loopback-only HTTP server serves the bundled docs/ folder, so the page runs
+ * Music for Linux: a native GTK 3 and GStreamer local playback alongside the WebKitGTK music catalog. A tiny loopback-only HTTP server serves the bundled docs/ folder, so the page runs
  * with a normal http origin: YouTube's official embedded player gets a proper Referer, the
  * public keyless search mirrors answer with normal CORS, and localStorage works as expected.
  *
- * Build: gcc -O2 -o Music linux/music.c $(pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1) -pthread
+ * Build: gcc -O2 -o Music linux/music.c $(pkg-config --cflags --libs gtk+-3.0 gstreamer-1.0 webkit2gtk-4.1) -pthread
  */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
 #include <gtk/gtk.h>
+#include <gst/gst.h>
 #include <limits.h>
 #include <netinet/in.h>
 #include <pthread.h>
@@ -248,9 +248,226 @@ static void copy_docs(const char *dir) {
   snprintf(docs_dir, sizeof docs_dir, "%s", dir);
 }
 
+// Local files use a native GTK queue and GStreamer, independent of the web view.
+typedef struct {
+  GstElement *pipeline;
+  GtkWidget *list, *toggle, *position, *status, *clock;
+  GPtrArray *paths;
+  gint current;
+  gboolean playing;
+  guint watch, timer;
+} LocalPlayer;
+
+static void set_playing(LocalPlayer *p, gboolean play) {
+  if (p->current < 0) return;
+  gst_element_set_state(p->pipeline, play ? GST_STATE_PLAYING : GST_STATE_PAUSED);
+  p->playing = play;
+  gtk_button_set_label(GTK_BUTTON(p->toggle), play ? "Pause" : "Play");
+}
+
+static void play_file(LocalPlayer *p, gint index) {
+  if (index < 0 || index >= (gint)p->paths->len) return;
+  const char *path = g_ptr_array_index(p->paths, index);
+  gchar *uri = gst_filename_to_uri(path, NULL);
+  if (!uri) return;
+  gst_element_set_state(p->pipeline, GST_STATE_NULL);
+  g_object_set(p->pipeline, "uri", uri, NULL);
+  g_free(uri);
+  p->current = index;
+  GtkListBoxRow *row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(p->list), index);
+  gtk_list_box_select_row(GTK_LIST_BOX(p->list), row);
+  gchar *title = g_filename_display_basename(path);
+  gtk_label_set_text(GTK_LABEL(p->status), title);
+  g_free(title);
+  set_playing(p, TRUE);
+}
+
+static gboolean on_bus(GstBus *bus, GstMessage *message, gpointer data) {
+  (void)bus;
+  LocalPlayer *p = data;
+  if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS) {
+    if (p->current + 1 < (gint)p->paths->len) play_file(p, p->current + 1);
+    else {
+      set_playing(p, FALSE);
+      gst_element_seek_simple(p->pipeline, GST_FORMAT_TIME, GST_SEEK_FLAG_FLUSH, 0);
+    }
+  } else if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR) {
+    GError *err = NULL;
+    gst_message_parse_error(message, &err, NULL);
+    gtk_label_set_text(GTK_LABEL(p->status), err->message);
+    g_error_free(err);
+    gst_element_set_state(p->pipeline, GST_STATE_NULL);
+    p->current = -1;
+    p->playing = FALSE;
+    gtk_button_set_label(GTK_BUTTON(p->toggle), "Play");
+  }
+  return G_SOURCE_CONTINUE;
+}
+
+static gboolean refresh_time(gpointer data) {
+  LocalPlayer *p = data;
+  gint64 now, total;
+  if (p->current >= 0 && gst_element_query_duration(p->pipeline, GST_FORMAT_TIME, &total) &&
+      total > 0 && gst_element_query_position(p->pipeline, GST_FORMAT_TIME, &now)) {
+    gtk_range_set_value(GTK_RANGE(p->position), 100.0 * now / total);
+    int n = now / GST_SECOND, t = total / GST_SECOND;
+    gchar *text = g_strdup_printf("%d:%02d / %d:%02d", n/60, n%60, t/60, t%60);
+    gtk_label_set_text(GTK_LABEL(p->clock), text);
+    g_free(text);
+  }
+  return G_SOURCE_CONTINUE;
+}
+
+static gboolean seek_file(GtkRange *range, GtkScrollType type, gdouble value, gpointer data) {
+  (void)range; (void)type;
+  LocalPlayer *p = data;
+  gint64 total;
+  if (gst_element_query_duration(p->pipeline, GST_FORMAT_TIME, &total) && total > 0)
+    gst_element_seek_simple(p->pipeline, GST_FORMAT_TIME, GST_SEEK_FLAG_FLUSH, (gint64)(total * CLAMP(value, 0, 100) / 100.0));
+  return FALSE;
+}
+
+static void volume_changed(GtkRange *range, gpointer data) {
+  LocalPlayer *p = data;
+  g_object_set(p->pipeline, "volume", gtk_range_get_value(range), NULL);
+}
+
+static void activate_file(GtkListBox *box, GtkListBoxRow *row, gpointer data) {
+  (void)box;
+  play_file(data, gtk_list_box_row_get_index(row));
+}
+
+static void open_files(GtkButton *button, gpointer data) {
+  LocalPlayer *p = data;
+  GtkWidget *dialog = gtk_file_chooser_dialog_new("Add audio files",
+      GTK_WINDOW(gtk_widget_get_toplevel(GTK_WIDGET(button))), GTK_FILE_CHOOSER_ACTION_OPEN,
+      "Cancel", GTK_RESPONSE_CANCEL, "Add", GTK_RESPONSE_ACCEPT, NULL);
+  GtkFileChooser *chooser = GTK_FILE_CHOOSER(dialog);
+  gtk_file_chooser_set_select_multiple(chooser, TRUE);
+  GtkFileFilter *filter = gtk_file_filter_new();
+  gtk_file_filter_set_name(filter, "Audio files");
+  gtk_file_filter_add_mime_type(filter, "audio/*");
+  gtk_file_chooser_add_filter(chooser, filter);
+  if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
+    GSList *files = gtk_file_chooser_get_filenames(chooser);
+    guint first = p->paths->len;
+    for (GSList *it = files; it; it = it->next) {
+      g_ptr_array_add(p->paths, it->data);
+      gchar *name = g_filename_display_basename(it->data);
+      GtkWidget *label = gtk_label_new(name);
+      g_free(name);
+      gtk_label_set_xalign(GTK_LABEL(label), 0);
+      gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+      gtk_widget_set_margin_start(label, 14);
+      gtk_widget_set_size_request(label, -1, 42);
+      gtk_list_box_insert(GTK_LIST_BOX(p->list), label, -1);
+    }
+    g_slist_free(files);
+    gtk_widget_show_all(p->list);
+    if (!p->playing) play_file(p, first);
+  }
+  gtk_widget_destroy(dialog);
+}
+static void toggle_file(GtkButton *button, gpointer data) {
+  LocalPlayer *p = data;
+  if (!p->paths->len) open_files(button, p);
+  else if (p->current < 0) play_file(p, 0);
+  else set_playing(p, !p->playing);
+}
+static void prev_file(GtkButton *button, gpointer data) {
+  (void)button;
+  LocalPlayer *p = data;
+  play_file(p, MAX(0, p->current - 1));
+}
+static void next_file(GtkButton *button, gpointer data) {
+  (void)button;
+  LocalPlayer *p = data;
+  play_file(p, p->current + 1);
+}
+
+static GtkWidget *add_button(GtkWidget *bar, const char *label, GCallback clicked, LocalPlayer *p) {
+  GtkWidget *b = gtk_button_new_with_label(label);
+  g_signal_connect(b, "clicked", clicked, p);
+  gtk_box_pack_start(GTK_BOX(bar), b, FALSE, FALSE, 0);
+  return b;
+}
+
+static GtkWidget *local_view(LocalPlayer *p) {
+  GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 16);
+  gtk_container_set_border_width(GTK_CONTAINER(box), 24);
+  p->pipeline = gst_element_factory_make("playbin", NULL);
+  if (!p->pipeline) {
+    gtk_container_add(GTK_CONTAINER(box), gtk_label_new("Install GStreamer plugins-base to enable local playback."));
+    return box;
+  }
+  p->paths = g_ptr_array_new_with_free_func(g_free);
+  p->current = -1;
+  guint flags;
+  g_object_get(p->pipeline, "flags", &flags, NULL);
+  g_object_set(p->pipeline, "flags", flags & ~5u, NULL); // Disable video and subtitles.
+  GstBus *bus = gst_element_get_bus(p->pipeline);
+  p->watch = gst_bus_add_watch(bus, on_bus, p);
+  gst_object_unref(bus);
+  GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
+  add_button(head, "Add audio files", G_CALLBACK(open_files), p);
+  p->status = gtk_label_new("Choose audio files to start a local queue");
+  gtk_label_set_ellipsize(GTK_LABEL(p->status), PANGO_ELLIPSIZE_END);
+  gtk_box_pack_start(GTK_BOX(head), p->status, TRUE, TRUE, 0);
+  gtk_container_add(GTK_CONTAINER(box), head);
+  GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
+  p->list = gtk_list_box_new();
+  g_signal_connect(p->list, "row-activated", G_CALLBACK(activate_file), p);
+  gtk_container_add(GTK_CONTAINER(scroll), p->list);
+  gtk_box_pack_start(GTK_BOX(box), scroll, TRUE, TRUE, 0);
+  GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+  add_button(bar, "Previous", G_CALLBACK(prev_file), p);
+  p->toggle = add_button(bar, "Play", G_CALLBACK(toggle_file), p);
+  add_button(bar, "Next", G_CALLBACK(next_file), p);
+  p->position = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 100, 0.1);
+  gtk_scale_set_draw_value(GTK_SCALE(p->position), FALSE);
+  g_signal_connect(p->position, "change-value", G_CALLBACK(seek_file), p);
+  gtk_box_pack_start(GTK_BOX(bar), p->position, TRUE, TRUE, 0);
+  p->clock = gtk_label_new("0:00 / 0:00");
+  gtk_container_add(GTK_CONTAINER(bar), p->clock);
+  GtkWidget *volume = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 1, 0.01);
+  gtk_scale_set_draw_value(GTK_SCALE(volume), FALSE);
+  gtk_widget_set_size_request(volume, 120, -1);
+  gtk_widget_set_tooltip_text(volume, "Volume");
+  g_signal_connect(volume, "value-changed", G_CALLBACK(volume_changed), p);
+  gtk_range_set_value(GTK_RANGE(volume), 0.75);
+  gtk_container_add(GTK_CONTAINER(bar), volume);
+  gtk_container_add(GTK_CONTAINER(box), bar);
+  p->timer = g_timeout_add(350, refresh_time, p);
+  return box;
+}
+
+static void switch_view(GtkStack *stack, GParamSpec *property, gpointer data) {
+  (void)property;
+  LocalPlayer *p = data;
+  GtkWidget *web = gtk_stack_get_child_by_name(stack, "music");
+  if (gtk_stack_get_visible_child(stack) == web) {
+    if (p->playing) set_playing(p, FALSE);
+  } else {
+    webkit_web_view_evaluate_javascript(WEBKIT_WEB_VIEW(web),
+        "document.querySelector('#player .playbutton[aria-label=Pause]')?.click()",
+        -1, NULL, NULL, NULL, NULL, NULL);
+  }
+}
+
+static void close_local(LocalPlayer *p) {
+  if (!p->pipeline) return;
+  g_source_remove(p->timer);
+  g_source_remove(p->watch);
+  gst_element_set_state(p->pipeline, GST_STATE_NULL);
+  gst_object_unref(p->pipeline);
+  g_ptr_array_unref(p->paths);
+}
+
 int main(int argc, char **argv) {
   signal(SIGPIPE, SIG_IGN);
   gtk_init(&argc, &argv);
+  gst_init(&argc, &argv);
+  g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", TRUE, NULL);
   g_set_prgname("Music");
   g_set_application_name("Music");
   copy_docs("docs");
@@ -259,6 +476,14 @@ int main(int argc, char **argv) {
     return 1;
   }
 
+  LocalPlayer local = {0};
+  GtkWidget *files = local_view(&local);
+  if (argc == 2 && !strcmp(argv[1], "--self-test")) {
+    gboolean ok = local.pipeline && GTK_IS_LIST_BOX(local.list) && GTK_IS_SCALE(local.position);
+    close_local(&local);
+    gtk_widget_destroy(files);
+    return ok ? 0 : 1;
+  }
   int port = 0;
   int srv = open_listener(&port);
   if (srv < 0) {
@@ -297,13 +522,24 @@ int main(int argc, char **argv) {
   webkit_settings_set_allow_universal_access_from_file_urls(ws, FALSE);
   g_signal_connect(web, "decide-policy", G_CALLBACK(on_decide_policy), window);
   g_signal_connect(web, "create", G_CALLBACK(on_create), window);
-  gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(web));
+  GtkWidget *stack = gtk_stack_new();
+  gtk_stack_add_titled(GTK_STACK(stack), GTK_WIDGET(web), "music", "Music");
+  gtk_stack_add_titled(GTK_STACK(stack), files, "files", "Local player");
+  GtkWidget *header = gtk_header_bar_new();
+  GtkWidget *tabs = gtk_stack_switcher_new();
+  gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(tabs), GTK_STACK(stack));
+  gtk_header_bar_set_custom_title(GTK_HEADER_BAR(header), tabs);
+  gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(header), TRUE);
+  gtk_window_set_titlebar(GTK_WINDOW(window), header);
+  gtk_container_add(GTK_CONTAINER(window), stack);
+  g_signal_connect(stack, "notify::visible-child", G_CALLBACK(switch_view), &local);
 
   char url[64];
   snprintf(url, sizeof url, "http://127.0.0.1:%d/index.html", port);
   webkit_web_view_load_uri(web, url);
   gtk_widget_show_all(window);
   gtk_main();
+  close_local(&local);
   close(srv);
   return 0;
 }

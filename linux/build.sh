@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Builds the Linux desktop app and packages it as a portable tar.gz and a Debian/Ubuntu .deb.
-# Needs gcc, pkg-config, libgtk-3-dev, libwebkit2gtk-4.1-dev (or 4.0) and dpkg-dev.
+# Needs gcc, pkg-config, libgtk-3-dev, libgstreamer1.0-dev, libwebkit2gtk-4.1-dev (or 4.0) and dpkg-dev.
 # Usage: bash linux/build.sh [output-dir]   (default: build/linux)
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="${1:-$root/build/linux}"
-version="2.0.0"
+version="2.1.0"
 
 if pkg-config --exists webkit2gtk-4.1; then
   webkit="webkit2gtk-4.1"; deb_dep="libwebkit2gtk-4.1-0"
@@ -20,8 +20,8 @@ rm -rf "$out"
 mkdir -p "$out"
 # shellcheck disable=SC2046
 gcc -O2 -Wall -Wextra -o "$out/Music" "$root/linux/music.c" \
-  $(pkg-config --cflags gtk+-3.0 "$webkit") \
-  $(pkg-config --libs gtk+-3.0 "$webkit") -pthread
+  $(pkg-config --cflags gtk+-3.0 gstreamer-1.0 "$webkit") \
+  $(pkg-config --libs gtk+-3.0 gstreamer-1.0 "$webkit") -pthread
 
 # Portable folder: run ./Music from inside it.
 portable="$out/portable/Music-Linux-x64"
@@ -34,16 +34,19 @@ Music for Linux (x64)
 Real songs play through the official embedded player (no API key needed for search);
 imported local audio files and personal mixes are also supported.
 
+Use Local player to play audio files through GStreamer, including while minimized.
+The local queue lasts until the window closes. Switch back to Music to browse online.
+
 Run:
   ./Music
 
 Requirements:
-  GTK 3 and WebKitGTK 2.40+ (webkit2gtk-4.1 / webkit2gtk4.1).
-  Debian/Ubuntu 24.04+:  sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0
+  GStreamer 1.0 with base and good plugins, GTK 3 and WebKitGTK 2.40+ (webkit2gtk-4.1 / webkit2gtk4.1).
+  Debian/Ubuntu 24.04+:  sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
   Fedora 39+:            sudo dnf install gtk3 webkit2gtk4.1
   Arch Linux:            sudo pacman -S gtk3 webkit2gtk-4.1
 
-The app folder must stay next to the Music executable (it serves the bundled docs folder
+The docs folder must stay next to the Music executable (it serves the bundled docs folder
 through a private 127.0.0.1-only address).
 EOF
 tar -C "$out/portable" -czf "$out/Music-Linux-x64.tar.gz" Music-Linux-x64
@@ -76,7 +79,8 @@ Section: sound
 Priority: optional
 Architecture: amd64
 Installed-Size: $installed
-Depends: libgtk-3-0, $deb_dep
+Depends: libgtk-3-0, $deb_dep (>= 2.40), libgstreamer1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good
+Recommends: gstreamer1.0-libav, gstreamer1.0-pulseaudio
 Maintainer: shashank4066 <https://github.com/shashank4066>
 Homepage: https://github.com/shashank4066/Music
 Description: Music - real songs via the official embedded player, local files and mixes
