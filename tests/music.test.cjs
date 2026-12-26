@@ -117,7 +117,7 @@ test('A cold service worker caches the complete app and serves it without a netw
   assert.equal((await read('api/youtube/../../secrets')).status,403);
   assert.equal((await read('api/other')).status,403);
   assert.equal((await read('sans.woff2',{Range:'bytes=12-20'})).status,206);
-  assert.equal(source('sw.js').includes("prefix+'2.2.0'"),true);
+  assert.equal(source('sw.js').includes("prefix+'2.3.0'"),true);
 });
 
 test('iTunes helpers normalize preview clips and search URLs',()=>{
@@ -393,7 +393,7 @@ test('shareBase falls back to lofimusic.in for local/native hosts and preserves 
   const html=source('index.html');
   assert.ok(html.includes('<link rel="canonical" href="https://lofimusic.in/">'));
   assert.ok(html.includes('<meta property="og:url" content="https://lofimusic.in/">'));
-  assert.ok(source('sw.js').includes("prefix+'2.2.0'"));
+  assert.ok(source('sw.js').includes("prefix+'2.3.0'"));
 });
 
 test('Mobile background interruptions resume online songs from the saved spot',()=>{
@@ -507,4 +507,37 @@ test('Large artwork prefers a high-resolution image and falls back to the suppli
   for(const url of sizes.slice(1)){ctx.tryNextCover(img);assert.equal(img.src,url)}
   assert.deepEqual([...ctx.coverSources('blob:local')],['blob:local']);
   assert.match(ctx.coverSources('https://is1-ssl.mzstatic.com/image/thumb/300x300bb.jpg')[0],/1200x1200bb\.jpg$/);
+});
+
+test('blocked embeds try two other versions before advancing, preserving track identity',async()=>{
+  const app=source('app.js'),song=data.catalog.find(t=>t.name==='Hey Ya!');
+  const played=[],next=[];
+  const ctx={ytActive:true,ytWantPlay:true,ytAdvancing:false,ytLoadedFor:song.id,
+    state:{id:song.id,queue:['next']},now:()=>song,message(){},ytPlayer:{loadVideoById:id=>played.push(id)},select:id=>next.push(id)};
+  vm.runInNewContext(app.slice(app.indexOf('let recovery=null'),app.indexOf('function ytAdvance()')),ctx);
+  for(const code of [101,150])await ctx.onYTError({data:code});
+  assert.deepEqual(played,['jyyt0T-4dc4','M2l6Q3HdUXU']);
+  assert.equal(ctx.state.id,song.id);assert.deepEqual(next,[]);
+  await ctx.onYTError({data:100});assert.deepEqual(next,['next']);
+  const query=new URL(youtube.youtubeSearchUrl('test','key')).searchParams;
+  assert.equal(query.get('videoEmbeddable'),'true');assert.equal(query.get('videoSyndicated'),'true');
+});
+test('recovery rejects covers, duplicates and stale lookups',async()=>{
+  const app=source('app.js'),song={name:'One',artist:'Band',yt:'aaaaaaaaaaa',id:'song'};
+  let resolve;const pending=new Promise(done=>resolve=done);
+  const ctx={ytActive:true,ytWantPlay:true,ytAdvancing:false,ytLoadedFor:song.id,
+    state:{id:song.id,queue:[]},now:()=>song,message(){},setTimeout(){},ytSearchAPI:()=>pending};
+  vm.runInNewContext(app.slice(app.indexOf('let recovery=null'),app.indexOf('function ytAdvance()')),ctx);
+  const hit={title:'One',artist:'Band',videoId:'bbbbbbbbbbb'};
+  assert.deepEqual([...ctx.matchingVideos(song,[hit,hit,{...hit,artist:'Cover',videoId:'ccccccccccc'},{...hit,videoId:song.yt}])],[hit.videoId]);
+  const call=ctx.onYTError({data:101});ctx.state.id='new';resolve([hit]);await call;
+});
+test('installed players hide both install actions, normal tabs keep them',()=>{
+  const app=source('app.js');
+  for(const [hostname,pathname,standalone,expected] of [['music.invalid','/index.html',false,false],['127.0.0.1','/index.html',false,false],['lofimusic.in','/',true,false],['lofimusic.in','/',false,true]]){
+    const ctx={location:{hostname,pathname},matchMedia:()=>({matches:standalone}),navigator:{}};
+    vm.runInNewContext(app.slice(app.indexOf('const nativePlayer='),app.indexOf('function top()')),ctx);
+    assert.equal(ctx.canInstall(),expected);
+  }
+  assert.match(app,/canInstall\(\)\?.*Install App/);assert.match(app,/canInstall\(\)\?option\('install'/);
 });
