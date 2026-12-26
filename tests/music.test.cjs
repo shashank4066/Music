@@ -117,7 +117,7 @@ test('A cold service worker caches the complete app and serves it without a netw
   assert.equal((await read('api/youtube/../../secrets')).status,403);
   assert.equal((await read('api/other')).status,403);
   assert.equal((await read('sans.woff2',{Range:'bytes=12-20'})).status,206);
-  assert.equal(source('sw.js').includes("prefix+'1.9.0'"),true);
+  assert.equal(source('sw.js').includes("prefix+'2.0.0'"),true);
 });
 
 test('iTunes helpers normalize preview clips and search URLs',()=>{
@@ -341,8 +341,7 @@ test('App shell wires real modules, hidden-by-default video and a strict CSP',()
   assert.ok(app.includes('enhanceLocalTrack')&&app.includes('matchITunesMetadata'));
   // Hot paths use an id map and debounced search painting instead of repeated linear scans.
   assert.ok(app.includes('trackMap=new Map')&&app.includes('searchPaintTimer'));
-  // Home uses real songs and artists, with no category chip row or fake genre grid.
-  assert.ok(app.includes("'Made For You'")&&app.includes("'Picked for you'")&&app.includes("'Your favorite artists'")&&app.includes("'More of what you like'"));
+  assert.ok(app.includes("'Made for you'")&&app.includes("'Picked for you'")&&app.includes('Because you played ')&&app.includes('spotlight'));
   assert.ok(!css.includes('.homechips')&&!css.includes('.genres')&&!css.includes('importcard')&&!css.includes('mixart')&&!css.includes('art.webp'));
   // Search has no import banner and no "full song" labels; empty query explores playlists.
   assert.ok(!app.includes("'Explore genres'")&&!app.includes('Browse all'));
@@ -394,7 +393,7 @@ test('shareBase falls back to lofimusic.in for local/native hosts and preserves 
   const html=source('index.html');
   assert.ok(html.includes('<link rel="canonical" href="https://lofimusic.in/">'));
   assert.ok(html.includes('<meta property="og:url" content="https://lofimusic.in/">'));
-  assert.ok(source('sw.js').includes("prefix+'1.9.0'"));
+  assert.ok(source('sw.js').includes("prefix+'2.0.0'"));
 });
 
 test('Mobile background interruptions resume online songs from the saved spot',()=>{
@@ -459,123 +458,39 @@ test('Search hides the empty-library banner while searching or when online resul
   assert.ok(app.includes('const ids=[...catalog,...locals,...ytSaved()]'));
 });
 
-test('Favorite artists personalize recommendations, including derived genre taste',()=>{
-  const fav=data.artists.find(a=>a.name==='Arijit Singh');
-  assert.ok(fav,'Arijit Singh is in the real artist catalog');
-  const base=data.recommend(data.catalog,prefs());
-  const withFav=data.recommend(data.catalog,{...prefs(),favorites:[fav.id]});
-  assert.notDeepEqual(base.slice(0,5),withFav.slice(0,5));
-  // The favorite artist's own songs dominate the top picks.
-  const top5=withFav.slice(0,5).map(id=>data.catalog.find(t=>t.id===id));
-  assert.ok(top5.every(t=>t.artistId===fav.id),'top picks come from the favorite artist');
-  // Hidden songs stay excluded even when the artist is a favorite.
-  const hidden=top5[0].id;
-  const filtered=data.recommend(data.catalog,{...prefs(),favorites:[fav.id],hidden:[hidden]});
-  assert.ok(!filtered.includes(hidden));
-  // Saved artist/unknown ids in favorites never break ranking.
-  assert.ok(data.recommend(data.catalog,{...prefs(),favorites:[fav.id,'not-an-artist']}).length>0);
-  assert.ok(data.recommend(data.catalog,{...prefs(),favorites:[]}).length>0);
-  // The favorite artist's genre also lifts related songs over an unrelated baseline.
-  const genre=data.catalog.find(t=>t.artistId===fav.id).genre;
-  const picks=withFav.slice(0,20).map(id=>data.catalog.find(t=>t.id===id));
-  assert.ok(picks.filter(t=>t.genre===genre).length>=5);
+test('An active library migrates once, without profile fields, other libraries or private keys',()=>{
+  const app=source('app.js'),id=data.catalog[2].id;
+  const store=new Map([['music:session',JSON.stringify({type:'account',id:'one'})],
+    ['music-v1:acct:one',JSON.stringify({likes:[id,'it123'],name:'Old',favorites:['r1'],ytApiKey:'private',custom:[{id:'mine',ids:[id]}]})],
+    ['music-v1:guest',JSON.stringify({likes:['guest-song']})]]);
+  const localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)};
+  const load=()=>vm.runInNewContext(app.slice(app.indexOf('const libraryKey='),app.indexOf('let toastTimer'))+';loadLibrary();state',{catalog:data.catalog,localStorage});
+  const migrated=load();
+  assert.deepEqual([...migrated.likes],[id]);
+  assert.equal(migrated.custom[0].id,'mine');
+  assert.equal(migrated.ytApiKey,'');
+  assert.ok(!('name' in migrated)&&!('favorites' in migrated)&&!store.has('music:session'));
+  assert.deepEqual([...load().likes],[id]);
+  store.delete('music:library:v2');
+  assert.deepEqual([...load().likes],['guest-song']);
+  store.clear();
+  assert.equal(load().likes.length,0);
 });
-
-test('Local profiles hash passwords with a salt and sanitize per-profile state',async()=>{
-  const app=source('app.js');
-  const catalogSource=source('catalog.js');
-  const crypto=globalThis.crypto;
-  const run=async(withSubtle)=>{
-    const ctx={TextEncoder,Uint8Array,crypto,window:withSubtle?{crypto}:{}};
-    vm.createContext(ctx);
-    const bytesToHex=app.match(/const bytesToHex=[^\n]+/)[0];
-    const hexToBytes=app.match(/const hexToBytes=[^\n]+/)[0];
-    const derive=app.match(/async function derivePassword\([\s\S]*?\n\}/)[0];
-    vm.runInContext(catalogSource+'\n'+bytesToHex+'\n'+hexToBytes+'\n'+derive+'\nthis.derive=derivePassword;this.bytesToHex=bytesToHex',ctx);
-    return ctx.derive;
-  };
-  const salt='00112233445566778899aabbccddeeff';
-  const pbkdf=await run(true);
-  const strong=await pbkdf('correct horse',{salt,algo:'pbkdf2',iterations:1000});
-  assert.match(strong,/^pbkdf2\$1000\$[0-9a-f]{64}$/);
-  assert.equal(strong,await pbkdf('correct horse',{salt,algo:'pbkdf2',iterations:1000}));
-  assert.notEqual(strong,await pbkdf('correct horse',{salt:'ffeeddccbbaa99887766554433221100',algo:'pbkdf2',iterations:1000}));
-  assert.notEqual(strong,await pbkdf('wrong horse',{salt,algo:'pbkdf2',iterations:1000}));
-  assert.ok(!strong.includes('correct horse'));
-  const fallback=await run(false);
-  const weak=await fallback('correct horse',{salt,algo:'pbkdf2',iterations:1000});
-  assert.match(weak,/^fnv\$[0-9a-f]{16}$/);
-  assert.equal(weak,await fallback('correct horse',{salt,algo:'pbkdf2',iterations:1000}));
-  assert.notEqual(weak,await fallback('correct horse',{salt:'ffeeddccbbaa99887766554433221100',algo:'pbkdf2',iterations:1000}));
-  assert.notEqual(weak,await fallback('wrong horse',{salt,algo:'pbkdf2',iterations:1000}));
-  // The fallback and PBKDF2 hashes are both salted, so equal passwords get different hashes.
-  assert.notEqual(await fallback('same password',{salt:'aa'.repeat(16),algo:'fnv'}),await fallback('same password',{salt:'bb'.repeat(16),algo:'fnv'}));
-
-  // Per-profile state sanitization uses the real artist catalog.
-  const ctx={};
-  vm.createContext(ctx);
-  const obsolete=app.match(/const obsoleteId=id=>[^\n]+/)[0];
-  const defaults=app.match(/const defaults=\{[\s\S]*?\n\};/)[0];
-  const sanitize=app.match(/function sanitizeState\(raw\)\{[\s\S]*?\n\}/)[0];
-  vm.runInContext(catalogSource+'\n'+obsolete+'\n'+defaults+'\n'+sanitize+'\nthis.sanitize=sanitizeState;this.defaults=defaults',ctx);
-  const validSongId='yt'+'A'.repeat(11);
-  const r=ctx.sanitize({
-    name:'Asha',likes:[validSongId,'previews','it42','s'+'potify'],
-    saved:['p0','sp1234567890abc'],favorites:['r10','not-real','r10','r1'],
-    onboarded:true,plays:{[validSongId]:3},ytApiKey:7,unknownField:true,
-    custom:[{id:'c1',name:'Mine',ids:[validSongId,'it9']}]
-  });
-  assert.equal(r.hadObsolete,true);
-  assert.equal(r.state.name,'Asha');
-  assert.deepEqual([...r.state.likes],[validSongId]);
-  assert.deepEqual([...r.state.saved],['p0']);
-  assert.deepEqual([...r.state.favorites],['r10','r1']);
-  assert.equal(r.state.onboarded,true);
-  assert.equal(r.state.ytApiKey,'');
-  assert.deepEqual({...r.state.plays},{[validSongId]:3});
-  assert.deepEqual([...r.state.custom[0].ids],[validSongId]);
-  assert.deepEqual([...r.state.recent],[]);
-  assert.equal(r.state.id,data.catalog[0].id);
-  const empty=ctx.sanitize(null);
-  assert.equal(empty.hadObsolete,false);
-  assert.deepEqual([...empty.state.favorites],[]);
-  assert.equal(empty.state.onboarded,false);
-  const junk=ctx.sanitize({likes:'nope',favorites:'r10',plays:[],volume:'loud',onboarded:0});
-  assert.deepEqual([...junk.state.likes],[]);
-  assert.deepEqual([...junk.state.favorites],[]);
-  assert.deepEqual({...junk.state.plays},{});
-  assert.equal(junk.state.volume,.7);
-  assert.equal(junk.state.onboarded,false);
+test('Home opens directly with accessible settings and no profile or artist picker',()=>{
+  const app=source('app.js'),html=source('index.html'),css=source('style.css');
+  assert.doesNotMatch(html+app,/id="(auth|taste)"|showWelcome|createAccount|openTaste|Sign out|derivePassword|Your favorite artists/);
+  assert.match(app,/btn\('settings','settings','Settings'/);
+  assert.doesNotMatch(html,/\son[a-z]+=/i);
+  assert.ok(css.includes('[hidden]{display:none!important}')&&css.includes('prefers-reduced-motion'));
 });
-
-test('Welcome, onboarding, profiles and motion are wired into the shell without leaking secrets',()=>{
-  const html=source('index.html'),app=source('app.js'),css=source('style.css'),icons=source('icons.js');
-  // Full-screen welcome and artist-picker containers exist in the shell, with no inline handlers.
-  assert.ok(html.includes('id="auth" class="auth" hidden'));
-  assert.ok(html.includes('id="taste" class="taste" hidden'));
-  assert.ok(html.includes('mobile-web-app-capable'));
-  assert.ok(!/\son[a-z]+=/i.test(html.replace(/<script[^>]*>/g,'')));
-  assert.ok(css.includes('[hidden]{display:none!important}'));
-  // Local accounts: salted hashes, session and guest profiles are kept in separate keys.
-  for(const s of ["ACCOUNT_KEY='music:accounts'","SESSION_KEY='music:session'","GUEST_ID='guest'","LEGACY_KEY='music-v1'","LEGACY_KEY+':guest'","LEGACY_KEY+':acct:'",'crypto.subtle.deriveBits',"hash:'SHA-256'",'iterations:120000','algo===\'pbkdf2\'','rec.hash=await derivePassword(password,rec)','sameHash(','randomSalt()'])assert.ok(app.includes(s),s);
-  assert.ok(!/\.password\s*[:=]/.test(app),'no account object stores a password property');
-  assert.ok(!/writeJSON\([^)]*password/i.test(app));
-  assert.ok(app.includes("autocomplete=\"${mode==='create'?'new-password':'current-password'}\""));
-  assert.ok(app.includes("autocomplete=\"new-password\"")&&app.includes("autocomplete=\"username\""));
-  // Guest flow is one click and needs no account; onboarding needs five real artists.
-  for(const s of ['Continue as guest','async function continueAsGuest()','Choose 5 artists you love','Edit your favorite artists','tastePick.size<5','tastePick.size>=5','openTaste(\'onboarding\')','Favorite artists · ','Create an account · keep your library','Sign out','confirmsignout','function favoriteArtists()','function diverse(','Because you like ','favorites:[],onboarded:false'])assert.ok(app.includes(s),s);
-  assert.ok(app.includes('const save=()=>{if(stateKey)writeJSON(stateKey,state)}'));
-  assert.ok(app.includes('sanitizeState')&&app.includes('prepareProfile')&&app.includes('activateProfile'));
-  // Forms never submit natively (CSP form-action 'none').
-  assert.ok(app.includes("if(e.target.id==='authform'){e.preventDefault();handleAuthSubmit(e.target)}"));
-  assert.ok(app.includes("$('upgradeform').onsubmit=async e=>{")&&app.includes('e.preventDefault();'));
-  // New icons exist for the welcome, password and profile controls.
-  const iconSet=vm.runInNewContext(icons+';icons');
-  for(const name of ['eye','eye-off','log-out','shield','user-plus'])assert.match(iconSet[name]||'',/<(path|circle|line|rect)/,name);
-  assert.ok(iconSet['eye-off'].includes('m2 2 20 20')&&iconSet['eye'].includes('<circle cx="12" cy="12" r="3"'));
-  assert.ok(iconSet['log-out'].includes('M21 12H9')&&iconSet['user-plus'].includes('M16 21v-2'));
-  // Motion: page transitions, ripples, like pop and reduced-motion support.
-  for(const s of ['document.startViewTransition','prefers-reduced-motion',"s.className='ripple'",'liked-pop','liked-pop::after','view-transition-name:content','@keyframes ripple','@keyframes cardIn','@keyframes pickIn','@keyframes heartPop','@keyframes dialogIn','body.auth-mode > #top','.taste-foot{position:fixed','.artistpick.chosen'])assert.ok((app+css).includes(s),s);
-  assert.ok(css.includes('@media(prefers-reduced-motion:reduce)')&&css.includes('animation-duration:.001ms!important'));
-  assert.ok(app.includes("document.body.classList.contains('auth-mode')&&!document.body.classList.contains('auth-mode')")===false&&app.includes("!document.body.classList.contains('auth-mode')&&document.startViewTransition"));
+test('Next picks exclude the queue, recent songs, duplicates, hidden songs and repeated artists',()=>{
+  const app=source('app.js'),tracks=data.catalog;
+  const state={...prefs(),queue:[tracks[1].id],recent:[tracks[2].id],past:[tracks[3].id],hidden:[tracks[4].id]};
+  const recs=t=>data.recommend([...tracks,tracks[5]],state,t);
+  assert.equal(new Set(recs(tracks[0])).size,recs(tracks[0]).length);
+  const track=id=>tracks.find(t=>t.id===id);
+  const ids=vm.runInNewContext(app.slice(app.indexOf('function diverse('),app.indexOf('function home('))+';suggestions(seed)',{state,seed:tracks[0],track,recs});
+  assert.equal(ids.length,6);
+  assert.ok(!tracks.slice(0,5).some(t=>ids.includes(t.id)));
+  assert.equal(new Set(ids.map(id=>track(id).artistId)).size,6);
 });
