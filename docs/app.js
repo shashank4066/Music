@@ -210,10 +210,14 @@ function rows(ids){
   return `<div class="songlist">${activeList.map((id,i)=>row(id,i)).join('')}</div>`;
 }
 
+const nativePlayer=location.hostname==='music.invalid'||(location.hostname==='127.0.0.1'&&location.pathname==='/index.html');
+const standalone=matchMedia('(display-mode: standalone), (display-mode: minimal-ui), (display-mode: fullscreen), (display-mode: window-controls-overlay)');
+let installed=false,webUpdate=null;
+function canInstall(){return !nativePlayer&&!installed&&!standalone.matches&&!navigator.standalone}
 function top(){
   $('top').innerHTML=`<div class="brand"><button data-do="home">${logo}Music</button>${btn('back','chevron-left','Go back','',24)}${btn('forward','chevron-right','Go forward','',24)}</div>
     <div class="find">${btn('home','house','Home','homebtn',25,route()==='home')}<label class="searchbox">${svg('search',25)}<input id="query" value="${h(search)}" autocomplete="off" placeholder="What do you want to play?" aria-label="Search music">${btn('browse','panels-top-left','Browse','',23)}</label></div>
-    <div class="tools"><button class="install" data-do="install">${svg('circle-arrow-down',17)}Install App</button>${btn('open:history','history','Listening history','',20)}${btn('settings','settings','Settings')}</div>`;
+    <div class="tools">${canInstall()?`<button class="install" data-do="install">${svg('circle-arrow-down',17)}Install App</button>`:''}${btn('open:history','history','Listening history','',20)}${btn('settings','settings','Settings')}</div>`;
   $('mobile').innerHTML=[['home','house','Home'],['browse','search','Search'],['open:library','library-big','Your Library'],['create','plus','Create']].map(([a,icon,name],i)=>{
     const active=['home','search','library'][i]===route();
     return `<button class="${active?'white':''}" data-do="${a}">${svg(icon,24,i===0&&active)}${name}</button>`;
@@ -759,21 +763,55 @@ function onYTState(e){
   }
   tick();
 }
-function onYTError(e){
-  if(!ytActive)return;
-  const code=e&&e.data,nextOne=state.queue.length?' Trying another result…':'';
-  if(code===101||code===150)message('This video cannot be embedded.'+nextOne);
-  else if(code===100)message('This video is unavailable.'+nextOne);
-  else message('Playback error.'+nextOne);
-  ytPaused=true;ytWantPlay=false;
-  if(state.queue.length){ytAdvance();return}
+// Retry only matching embeds, preserving library identity and queue.
+let recovery=null;
+function matchingVideos(t,results){
+  const norm=v=>String(v||'').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+  const key=norm(t.name),artist=norm(t.artist);
+  if(!key||!artist||artist==='online'||artist==='unknownartist')return [];
+  return [...new Set(results.filter(x=>x&&/^[\w-]{11}$/.test(x.videoId)&&x.videoId!==t.yt&&
+    norm(x.title)===key&&norm(x.artist).replace(/(?:vevo|topic)$/,'')===artist&&
+    (!t.duration||!x.duration||Math.abs(t.duration-x.duration)<45)).map(x=>x.videoId))].slice(0,2);
+}
+async function onYTError(e){
+  if(!ytActive||!ytWantPlay||ytAdvancing||ytLoadedFor!==state.id)return;
+  const t=now(),code=e&&e.data;
+  if([100,101,150].includes(code)){
+    if(!recovery)recovery={busy:false,ids:null};
+    const r=recovery;
+    if(r.busy)return;
+    r.busy=true;
+    if(!r.ids){
+      message('Looking for another version of this song…');
+      if(t.yt==='PWgvGjAhvIw')r.ids=['jyyt0T-4dc4','M2l6Q3HdUXU'];
+      else{
+        let matches=[];
+        try{if(t.artist!=='Online')matches=await Promise.race([ytSearchAPI(t.artist+' '+t.name+' official audio'),new Promise(done=>setTimeout(()=>done([]),5000))])}catch{}
+        r.ids=matchingVideos(t,matches);
+      }
+    }
+    r.busy=false;
+    if(r!==recovery||!ytActive||!ytWantPlay||state.id!==t.id)return;
+    if(r.ids.length){
+      ytPos=0;ytAt=Date.now();ytResumePos=0;
+      try{ytPlayer.loadVideoById(r.ids.shift());return}catch{}
+    }
+  }
+  ytPaused=true;ytWantPlay=false;ytLoadedFor='';recovery=null;
+  const reason=code===153?'YouTube could not identify this player.':[100,101,150].includes(code)?'No playable embed found for '+t.name+'.':'Playback error.';
+  if(state.queue.length&&code!==153){
+    message(reason+' Playing the next song.');
+    select(state.queue[0],state.queue.slice(1),state.source);return;
+  }
   playback();
+  modal('Playback unavailable','<p>'+h(reason)+'</p><a target="_blank" rel="noopener" href="'+h(youtubeWatchUrl(t.yt))+'">Open on YouTube</a>');
 }
 function ytAdvance(){
   if(ytAdvancing)return;
   ytAdvancing=true;next(true);
 }
 function ytPause(){
+  if(recovery?.busy){recovery=null;ytLoadedFor=""}
   if(!ytActive)return;
   ytPaused=true;ytWantPlay=false;ytPos=ytTime();ytAt=Date.now();ytLastPos=ytPos;ytBgPaused=false;ytResumePos=0;
   try{ytPlayer&&ytReady&&ytPlayer.pauseVideo()}catch{}
@@ -796,7 +834,7 @@ async function ytPlay(t){
     if(!ytActive||now().id!==t.id||!ytWantPlay)return;
     if(ytLoadedFor!==t.id){
       const start=Math.max(0,state.position||state.marks[t.id]||0);
-      ytLoadedFor=t.id;
+      recovery=null;ytLoadedFor=t.id;
       if(start>1)player.loadVideoById({videoId:t.yt,startSeconds:start});
       else player.loadVideoById(t.yt);
     }else{
@@ -830,6 +868,7 @@ function syncYTBox(){
   }
 }
 function loadSong(){
+  recovery=null;
   if(trackUrl){URL.revokeObjectURL(trackUrl);trackUrl=undefined}
   const t=now();
   const artwork=t.image?[{src:t.image}]:[{src:'icon512.png',sizes:'512x512',type:'image/png'}];
@@ -1088,7 +1127,9 @@ function settings(){
     option('equalizer','sliders-horizontal','Equalizer')+option('stats','history','Your listening stats')+
     option('ytsettings','play','Online search & playback · '+(ytHasUserKey()?'Official API key':ytServer?'Server search':'Free search (no key)'))+
     option('resetprefs','rotate-ccw','Restore hidden songs and tiles')+
-    option('install','circle-arrow-down','Install Music')+option('keys','keyboard','Keyboard shortcuts')+
+    (canInstall()?option('install','circle-arrow-down','Install Music'):'')+
+    (!nativePlayer&&'serviceWorker' in navigator?option('checkupdate','rotate-ccw',webUpdate?'Update and restart':'Check for updates'):'')+
+    (location.hostname==='music.invalid'?option('androidupdate','rotate-ccw','Check for updates'):'')+option('keys','keyboard','Keyboard shortcuts')+
     '<p>Your library and listening history stay on this device. Likes and plays help choose your recommendations.</p>');
 
 }
@@ -1242,7 +1283,20 @@ async function act(spec,el){
     case 'ytclear':state.ytApiKey='';save();ytState={key:'',status:'idle',results:[]};ytCache.clear();syncTracks();ytSettings();if(route()==='search')paintMain();message('Search API key removed');break;
     case 'ytlink':await playYTLink(id);break;
     case 'ytlinksave':await saveYTLink(id);break;
+    case 'androidupdate':if(location.hostname==='music.invalid')location.href='/check-update';break;
+    case 'checkupdate':
+      if(webUpdate){applyUpdate();break}
+      try{
+        const reg=await navigator.serviceWorker.getRegistration();
+        if(!reg)throw Error();
+        await reg.update();
+        if(reg.waiting)offerUpdate(reg.waiting);
+        else message(reg.installing?'Preparing update…':'Music is up to date.');
+      }catch{message('Could not check for updates. Try again when online.')}
+      break;
+    case 'applyupdate':applyUpdate();break;
     case 'install':
+      if(!canInstall())break;
       if(installPrompt){installPrompt.prompt();installPrompt=null}
       else modal('Install Music','<h3>iPhone and iPad</h3><p>Open Music in Safari. Tap Share, then Add to Home Screen.</p><h3>Android and Windows</h3><p>Open the hosted app in Chrome or Edge and choose Install Music or Add to Home screen from the browser menu.</p><p>Already using a standalone app? You’re ready to listen.</p>');break;
     case 'keys':modal('Keyboard shortcuts','<p>Space　Play or pause</p><p>← / →　Seek 10 seconds</p><p>Shift + ← / →　Previous or next</p><p>M　Mute</p><p>Ctrl + K　Search</p><p>Escape　Close player or queue</p>');break;
@@ -1391,15 +1445,31 @@ document.addEventListener('keydown',e=>{
   if(e.key==='ArrowLeft')e.shiftKey?previous():seek(mediaTime()-10);
 });
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e});
-if('serviceWorker' in navigator&&['https:','http:'].includes(location.protocol)&&location.hostname!=='music.invalid'){
+window.addEventListener('appinstalled',()=>{installed=true;installPrompt=null;top()});
+standalone.addEventListener?.('change',top);
+function offerUpdate(worker){
+  webUpdate=worker;
+  if(!dialog.open)modal('Update available','<p>Restart Music to use the new version. This will interrupt playback.</p>'+option('applyupdate','rotate-ccw','Update and restart')+option('dismiss','x','Later'));
+  else message('Update available in Settings');
+}
+function applyUpdate(){if(webUpdate){persistPosition();save();webUpdate.postMessage('activate')}}
+if('serviceWorker' in navigator&&['https:','http:'].includes(location.protocol)&&!nativePlayer){
   // When an updated worker takes over, reload once so the tab runs the new app files instead of
   // the previous version's cached ones. The first-ever install does not reload.
-  const hadController=!!navigator.serviceWorker.controller;
+  let hadController=!!navigator.serviceWorker.controller;
   let swReloaded=false;
   navigator.serviceWorker.addEventListener('controllerchange',()=>{
-    if(hadController&&!swReloaded){swReloaded=true;location.reload()}
+    if(!hadController){hadController=true;return}
+    if(!swReloaded){swReloaded=true;location.reload()}
   });
-  navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(()=>message('Offline cache unavailable'));
+  navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(reg=>{
+    const watch=()=>{const w=reg.installing;if(w)w.addEventListener('statechange',()=>{
+      if(w.state==='installed'&&navigator.serviceWorker.controller)offerUpdate(w);
+    })};
+    reg.addEventListener('updatefound',watch);watch();
+    if(reg.waiting&&hadController)offerUpdate(reg.waiting);
+    setInterval(()=>reg.update().catch(()=>{}),6*3600000);
+  }).catch(()=>message('Offline cache unavailable'));
 }
 if(/^https?:$/.test(location.protocol)&&location.hostname!=='music.invalid'&&!location.hostname.endsWith('.github.io')&&location.hostname!=='github.io'){
   fetch('/api/youtube/status').then(r=>r.ok?r.json():null).then(d=>{

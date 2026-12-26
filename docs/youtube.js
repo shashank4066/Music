@@ -67,7 +67,7 @@ function normalizeYouTubeSearch(searchJson,videosJson){
   return out;
 }
 function youtubeSearchUrl(term,key,limit=15){
-  return 'https://www.googleapis.com/youtube/v3/search?'+new URLSearchParams({part:'snippet',type:'video',videoCategoryId:'10',maxResults:String(limit),q:term,key});
+  return 'https://www.googleapis.com/youtube/v3/search?'+new URLSearchParams({part:'snippet',type:'video',videoCategoryId:'10',videoEmbeddable:'true',videoSyndicated:'true',maxResults:String(limit),q:term,key});
 }
 function youtubeVideosUrl(ids,key){
   return 'https://www.googleapis.com/youtube/v3/videos?'+new URLSearchParams({part:'contentDetails,status,snippet',id:ids.join(','),key});

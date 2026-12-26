@@ -1,13 +1,16 @@
 importScripts('policy.js');
 const scope=new URL(self.registration.scope);
 const prefix='Music:'+scope.pathname+':';
-const version=prefix+'2.2.0';
+const version=prefix+'2.3.0';
 self.addEventListener('install',event=>event.waitUntil((async()=>{
   const cache=await caches.open(version);
   // Bypass the HTTP cache for every file so a new worker never stores stale copies of the app.
   await cache.addAll(files.filter(f=>f!=='sw.js').concat('./').map(f=>new Request(f,{cache:'reload'})));
-  await self.skipWaiting();
+
 })()));
+self.addEventListener('message',event=>{
+  if(event.data==='activate')event.waitUntil(self.skipWaiting());
+});
 self.addEventListener('activate',event=>event.waitUntil((async()=>{
   for(const key of await caches.keys())if(key.startsWith(prefix)&&key!==version)await caches.delete(key);
   await self.clients.claim();
