@@ -12,6 +12,24 @@
 | Android 8.0+ | [Android APK](https://github.com/shashank4066/Music/releases/download/apps-latest/Music-Android.apk) | This is a debug build. A different signing key may prevent an in-place update. |
 | iPhone / iPad | [Web player](https://lofimusic.in/) | Open in Safari and select **Share → Add to Home Screen**. The native iOS build is for the simulator only. |
 
+## Background play on the web
+
+Open **Settings → Background play** or tap the headphones under **Now Playing**. Start playback before switching apps or locking the phone. Leave the tab open.
+
+- **Window Seat** is a 96-second original instrumental generated for this player. Tap **Play Window Seat on repeat** to listen without an account or imported files. It loads on demand, needs an initial connection and loops until paused or repeat is turned off.
+- **Local Files** lets you listen to audio you import on this device. Use filenames like `Artist - Title.mp3`. If an online song has one exact artist and title match, **Play my copy here** stops the embed and starts your file near the same timestamp. Different edits can have different timing. Matching entries in the current queue also use your files. Saved playlists stay unchanged.
+- **Open in YouTube** pauses this tab and passes the current video and timestamp to YouTube. [YouTube's embed rules](https://developers.google.com/youtube/terms/developer-policies) exclude background playback. Screen-off listening in the YouTube mobile app requires [Premium and Background Play](https://support.google.com/youtube/answer/6308116). This opens one song and leaves your queue here.
+
+Lock-screen controls depend on the browser and OS. File playback waits when the next item needs the embedded player. Return to the tab and press **Next** to continue. Closing the tab, a system interruption or a suspended browser can stop playback.
+
+### Testing a branch
+
+Run `node --test tests/*.test.cjs` for the automated checks, then `node server.cjs` and open [the local player](http://127.0.0.1:4173/). The event tests simulate visibility changes and media controls. For device testing, use an HTTPS build in Safari on iPhone and Chrome on Android.
+
+1. Start **Window Seat**, switch apps and lock the phone for two minutes. Check that it loops and that pause and resume work from the lock screen.
+2. Play two imported files. Lock the phone near the end of the first file. Check the next title and use the available seek and skip controls. Pause before unlocking and verify the player stays paused.
+3. Try a queue with a matching file followed by a YouTube-only entry. Verify the file continues from the selected spot, the online entry waits, and the saved playlist stays unchanged. Check that **Open in YouTube** pauses this player and opens the correct video.
+
 ## Desktop playback
 
 Start a song and click its cover in the player bar to open **Now Playing**. The expanded view keeps the cover and upcoming songs side by side on wide screens. Press **Esc** to return to browsing. In the Linux local player, drag the divider to resize the cover and queue.

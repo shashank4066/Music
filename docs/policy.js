@@ -15,7 +15,7 @@ function externalAsset(url){
 function permitted(url,scope){
   if(url.origin!==scope.origin||!url.pathname.startsWith(scope.pathname))return false;
   const asset=url.pathname.slice(scope.pathname.length);
-  if(!files.includes(asset||'index.html'))return false;
+  if(asset!=='window-seat.mp3'&&!files.includes(asset||'index.html'))return false;
   return !Array.from(url.searchParams.keys()).some(k=>/^(ad|ads|adtag|adsystem|tracker|tracking|gclid|fbclid|utm_.*)$/i.test(k));
 }
 if(typeof module!=='undefined')module.exports={files,permitted,externalAsset,externalHosts};

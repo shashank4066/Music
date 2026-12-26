@@ -384,3 +384,18 @@ dialog::backdrop{background:#000a;animation:fadeIn .2s ease}
   .hoverplay{transform:none}
   button:active,button:active svg{transition:none}
 }
+
+/* Background playback and device handoff */
+.bigfoot .listenMode{flex:none;height:40px;min-width:42px;gap:7px;border-radius:24px;background:#ffffff12;border:1px solid #ffffff21;padding:0 12px;font-size:13px}
+.bigfoot .listenMode:hover{background:#ffffff24}
+.listenSong,.listenLink{display:flex;align-items:center;gap:12px}
+.listenSong{padding:8px 0}.listenSong .art{width:54px}
+.listenLink{border-radius:24px;padding:13px 16px;background:white;color:black;font-weight:740;text-decoration:none}
+.listenLink span{margin-left:auto;font-variant-numeric:tabular-nums}
+.listenLink:focus-visible{outline:2px solid var(--green);outline-offset:3px}
+.listenMore{margin-top:22px;padding-top:18px;border-top:1px solid #ffffff24}
+.listenMore h3{font-size:16px}.listenMore p{margin-bottom:6px}
+@media(max-width:440px){.bigwrap .bigfoot{gap:3px}}
+@media(max-width:365px),(min-width:761px) and (max-width:960px){
+  .bigfoot .listenMode{padding:0}.listenMode span{display:none}
+}

@@ -6,7 +6,7 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
 const {permitted}=require('./docs/policy.js');
 const yt=require('./docs/youtube.js');
 const root=new URL('http://localhost/');
-const mime={'.html':'text/html; charset=utf-8','.woff2':'font/woff2','.txt':'text/plain','.js':'text/javascript','.css':'text/css','.png':'image/png','.webmanifest':'application/manifest+json'};
+const mime={'.mp3':'audio/mpeg','.html':'text/html; charset=utf-8','.woff2':'font/woff2','.txt':'text/plain','.js':'text/javascript','.css':'text/css','.png':'image/png','.webmanifest':'application/manifest+json'};
 const searchCache=new Map(),CACHE_TTL=10*60*1000;
 function jsonResponse(res,status,body){
   const data=Buffer.from(JSON.stringify(body));

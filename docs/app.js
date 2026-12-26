@@ -23,7 +23,7 @@ const defaults={
   likes:[],saved:['p0','p1','p2','p3','p4','p5','r0','r1','r2','a0','a1'],
   custom:[],recent:[],plays:{},hidden:[],omitted:[],searches:[],pins:['liked'],
   shuffle:false,repeat:0,auto:true,volume:.7,speed:1,marks:{},id:catalog[0].id,queue:[],past:[],source:'radio',position:0,
-  youtube:[],onlineHistory:[],ytApiKey:''
+  youtube:[],onlineHistory:[],ytApiKey:'',copyQueue:[]
 };
 let saved={},state={...defaults};
 // Old demo entries and removed integrations are cleaned out of saved arrays on load.
@@ -73,6 +73,10 @@ let ytPlayer=null,ytApiPromise=null,ytPlayerPromise=null,ytReady=false,ytActive=
 // interrupted by backgrounding (ytBgPaused) so it can pick up again when the page is visible.
 let resumeTimer;
 let ytBgPaused=false,ytResumePos=0,ytLastPos=0,ytBgNotice=false,mediaPosAt=0;
+// A first-party track, started explicitly in Background play. Don't mix it
+// into the online catalog, search results or recommendations.
+const lofiLoop={id:'window-seat',name:'Window Seat',artist:'Lofi Music',album:'Background play',genre:'Lofi',image:'icon512.png',duration:96,type:'Music'};
+const loopMode=()=>state.id===lofiLoop.id&&state.source===lofiLoop.id;
 let trackMap=new Map();
 function syncTracks(){
   // Keep the currently playing track resolvable even after its search results change.
@@ -81,6 +85,7 @@ function syncTracks(){
   if(active&&!next.some(t=>t.id===active.id))next.push(active);
   trackMap=new Map(next.map(t=>[t.id,t]));
   tracks=[...trackMap.values()];
+  trackMap.set(lofiLoop.id,lofiLoop);
 }
 syncTracks();
 // O(1) lookups: rendering a large library or search list calls this many times per row.
@@ -96,6 +101,14 @@ const recs=(anchor,off=0)=>recommend(tracks.filter(t=>t.local||t.artistId||state
 function isPaused(){return ytActive?ytPaused:audio.paused}
 function mediaTime(){return ytActive?ytTime():audio.currentTime}
 function mediaDuration(){return ytActive?(ytDuration||now().duration||0):audio.duration}
+// Playback audio sessions are optional (notably present in Safari). Keep a plain
+// media element as the source of truth even without Audio Session or Media Session.
+function setAudioType(type){
+  try{
+    const session=navigator.audioSession;
+    if(session&&session.type!==type)session.type=type;
+  }catch{}
+}
 function message(text){
   clearTimeout(toastTimer);$('toasts').textContent=text;$('toasts').classList.add('visible');
   toastTimer=setTimeout(()=>$('toasts').classList.remove('visible'),2600);
@@ -113,6 +126,7 @@ function collection(id){
   if(id==='liked'){const ids=clean(state.likes);return {id,name:'Liked Songs',image:track(ids[0])?.image||'',ids,kind:'Playlist'};}
   if(id==='youtube'){const ids=ytSaved().map(t=>t.id);return {id,name:'Saved songs',image:track(ids[0])?.image||'',ids,kind:'Playlist'};}
   if(id==='files'){const ids=locals.map(t=>t.id);return {id,name:'Local Files',image:track(ids[0])?.image||'',ids,kind:'Folder'};}
+  if(id==='copies'&&state.copyQueue.length)return {id,name:'Matching files',ids:clean(state.copyQueue),kind:'Queue'};
   if(id==='history'){const ids=clean(state.recent);return {id,name:'Recently played',image:track(ids[0])?.image||'',ids,kind:'History'};}
   if(id==='discover'){const ids=diverse(recommend(tracks,state,null,9,7),18,2);return {id,name:'Discover Weekly',image:track(ids[0])?.image||'',ids,kind:'Playlist'};}
   if(id==='radio'){const cur=now(),ids=diverse(recs(cur),18,2);return {id,name:cur.name+' Radio',image:cur.image||'',ids,kind:'Radio'};}
@@ -259,7 +273,8 @@ function diverse(ids,count=12,maxPerArtist=2){
 }
 function suggestions(t,count=6){
   const blocked=new Set([t.id,...state.queue,...state.recent.slice(0,10),...state.past.slice(0,6)]);
-  return diverse(recs(t).filter(id=>!blocked.has(id)),count,1);
+  const localOnly=!t.yt&&(state.source==='files'||document.hidden);
+  return diverse(recs(t).filter(id=>!blocked.has(id)&&(!localOnly||track(id)?.local)),count,1);
 }
 function home(ranked=recs()){
   const visible=id=>isSong(id)&&!state.hidden.includes(id)&&!state.omitted.includes(id);
@@ -620,7 +635,9 @@ function playback(){
     $('expanded').style.setProperty('--backdrop',cover?'url('+JSON.stringify(cover)+')':'none');
     $('expanded').innerHTML=`<div class="bigwrap"><div class="bighead">${btn('closefull','chevron-down','Close player','',28)}<b>${h(collection(state.source)?.name||'Now Playing')}</b>${btn('context:'+t.id,'ellipsis','Song options','',25)}</div>
     <div class="playerStage"><div class="coverStage ${t.yt?'landscape':''}">${t.yt&&showVideo?'<div class="ytph" id="ytph"></div>':art(t,'coverHD')}</div><div class="bigtitle"><div class="lines"><b>${h(t.name)}</b><small>${h(t.artist)}</small></div>${heart(t.id)}</div>
-    ${progress()}${controls(true)}<div class="bigfoot">${btn('timer','timer','Sleep timer')}${t.yt?videoBtn:`<button data-do="speed">${state.speed}×</button>`}${btn('share:'+t.id,'share-2','Share') }${btn('panel:queue','list-music','Queue','phoneQueue')}
+    ${progress()}${controls(true)}<div class="bigfoot">${btn('timer','timer','Sleep timer')}${t.yt?videoBtn:`<button data-do="speed">${state.speed}×</button>`}
+    <button class="listenMode ${t.yt?'':'green'}" data-do="background" aria-label="Background play" title="Background play">${svg('headphones',19)}<span>Background</span></button>
+    ${btn('share:'+t.id,'share-2','Share') }${btn('panel:queue','list-music','Queue','phoneQueue')}
     <div class="desktopVolume">${btn('mute',vol===0?'volume-x':vol<.5?'volume-1':'volume-2','Mute or unmute')}<input type="range" aria-label="Volume" class="volume" min="0" max="100" value="${vol*100}" style="--pct:${vol*100}%"></div></div></div>
     <aside id="desktopQueue" aria-label="Up next"></aside></div>`;
   }
@@ -653,6 +670,10 @@ function tick(){
   const time=ytActive?ytTime():(audio.getAttribute('src')?audio.currentTime:state.position||0);
   const raw=ytActive?(ytDuration||now().duration||0):(audio.duration||now().duration||0);
   const length=Number.isFinite(raw)&&raw>0?raw:1;
+  if(dialog.open&&ytActive){
+    const stamp=$('continueSong')?.querySelector('span');
+    if(stamp)stamp.textContent=fmt(backgroundPosition());
+  }
   document.querySelectorAll('.elapsed').forEach(e=>e.textContent=fmt(time));
   document.querySelectorAll('.total').forEach(e=>e.textContent=fmt(length));
   document.querySelectorAll('.seek').forEach(e=>{e.value=Math.round(1000*time/length);e.setAttribute('aria-valuetext',fmt(time)+' of '+fmt(length));e.style.setProperty('--pct',time/length*100+'%')});
@@ -884,12 +905,17 @@ function syncYTBox(){
 }
 function loadSong(){
   recovery=null;
+  mediaPosAt=0;
+  try{navigator.mediaSession?.setPositionState()}catch{}
   if(trackUrl){URL.revokeObjectURL(trackUrl);trackUrl=undefined}
   const t=now();
   const artwork=t.image?[{src:t.image}]:[{src:'icon512.png',sizes:'512x512',type:'image/png'}];
-  const setMeta=()=>{if('mediaSession' in navigator&&'MediaMetadata' in window)navigator.mediaSession.metadata=new MediaMetadata({title:t.name,artist:t.artist,album:t.album,artwork})};
+  const setMeta=()=>{
+    try{if('mediaSession' in navigator&&'MediaMetadata' in window)navigator.mediaSession.metadata=new MediaMetadata({title:t.name,artist:t.artist,album:t.album,artwork})}catch{}
+  };
   ytAdvancing=false;
   if(t.yt){
+    if(!ytActive&&audio.getAttribute('src'))setAudioType('auto');
     // Online songs play inside the official iframe; it is hidden by default but keeps playing.
     audio.pause();audio.removeAttribute('src');try{audio.load()}catch{}
     if(ytLoadedFor!==t.id){ytPaused=true;ytPos=0;ytAt=Date.now();ytDuration=t.duration||0;ytWantPlay=false;ytBgPaused=false;ytResumePos=0;ytLastPos=0}
@@ -898,9 +924,10 @@ function loadSong(){
   }
   ytActive=false;ytLoadedFor='';ytWantPlay=false;ytBgPaused=false;ytResumePos=0;ytLastPos=0;
   try{ytPlayer&&ytReady&&ytPlayer.stopVideo()}catch{}
-  trackUrl=URL.createObjectURL(t.blob);
-  audio.src=trackUrl;
-  audio.volume=state.volume;audio.playbackRate=state.speed;
+  if(t===lofiLoop)audio.src='window-seat.mp3';
+  else{trackUrl=URL.createObjectURL(t.blob);audio.src=trackUrl}
+  audio.loop=loopMode()||state.repeat===2;
+  audio.volume=state.volume;audio.defaultPlaybackRate=audio.playbackRate=state.speed;
   const start=state.position||state.marks[t.id]||0;
   if(start>0)audio.currentTime=start;
   setMeta();syncYTBox();
@@ -908,20 +935,23 @@ function loadSong(){
 function resume(){
   const t=now();
   if(t.yt){
+    if(document.hidden)return;
     if(!ytActive)loadSong();
     ytPlay(t);
     return;
   }
+  setAudioType('playback');
   if(state.equalizer?.some(n=>n))connectEQ();
   if(eqContext?.state==='suspended')eqContext.resume();
   if(!audio.getAttribute('src'))loadSong();
   audio.play().catch(e=>{if(e.name!=='AbortError')message('Playback unavailable. Try another track or format.')});
 }
-function select(id,queue,source,autoplay=true,keepPast=true){
+function select(id,queue,source,autoplay=true,keepPast=true,position=0){
   if(!track(id))return;
   persistPosition();
   if(keepPast&&state.id!==id)state.past=[state.id,...state.past].slice(0,80);
-  state.id=id;state.queue=clean(queue);state.source=source;state.position=0;recorded=false;
+  if(source!=='copies')state.copyQueue=[];
+  state.id=id;state.queue=clean(queue);state.source=source;state.position=position;recorded=false;
   loadSong();save();if(autoplay)resume();playback();
 }
 function playSingle(id){
@@ -936,27 +966,40 @@ function startList(ids,id,source){
   select(list[start],list.slice(start+1),source);
 }
 function next(natural=false){
-  if(natural&&state.repeat===2){
+  if(natural&&(loopMode()||state.repeat===2)){
     if(ytActive){ytSeek(0);ytPaused=false;ytAt=Date.now();ytPlay(now())}
     else{audio.currentTime=0;resume()}
     return;
   }
-  if(state.queue.length){select(state.queue[0],state.queue.slice(1),state.source);return}
+  // Never consume a queued embed from the lock screen. Leave it in place for
+  // the next foreground skip. Local queues continue on the same audio element.
+  if(state.queue.length){
+    if(document.hidden&&track(state.queue[0])?.yt){
+      if(natural&&!ytActive){audio.currentTime=0;persistPosition();syncPlaying()}
+      return;
+    }
+    select(state.queue[0],state.queue.slice(1),state.source);return;
+  }
   if(state.repeat===1){
-    const ids=collection(state.source||'')?.ids||[state.id];startList(ids,null,state.source);return;
+    let ids=collection(state.source||'')?.ids||[state.id];
+    if(document.hidden&&!now().yt)ids=ids.filter(id=>!track(id)?.yt);
+    startList(ids.length?ids:[state.id],null,state.source);return;
   }
   if((state.auto||!natural)&&now().type==='Music'){
-    const [id]=suggestions(now(),1);if(id){select(id,[],'radio');return}
+    const [id]=suggestions(now(),1);
+    if(id){select(id,[],state.source==='files'?'files':'radio');return}
   }
   if(ytActive){ytPause();ytPos=0;ytAt=Date.now();state.position=0;try{ytPlayer&&ytReady&&ytPlayer.seekTo(0,true)}catch{}}
   else{audio.pause();audio.currentTime=0;persistPosition()}
   playback();
 }
 function previous(){
-  if(mediaTime()>3||!state.past.length){seek(0);return}
+  if(mediaTime()>3||!state.past.length||(document.hidden&&track(state.past[0])?.yt)){seek(0);return}
   const [id,...rest]=state.past;state.past=rest;select(id,[state.id,...state.queue],state.source,true,false);
 }
 function seek(seconds){
+  if(!Number.isFinite(seconds))return;
+  mediaPosAt=0;
   if(ytActive){ytSeek(seconds);return}
   if(!audio.getAttribute('src'))loadSong();
   audio.currentTime=Math.max(0,Math.min(audio.duration||now().duration,seconds));tick();
@@ -985,9 +1028,10 @@ function handlePlay(){
   save();syncPlaying();library();paintMain();
 }
 function handlePause(){persistPosition();syncPlaying();paintMain()}
-audio.onended=()=>{if(!ytActive)next(true)};
-audio.onpause=()=>{if(!ytActive)handlePause()};
-audio.onplay=()=>{if(!ytActive)handlePlay()};
+audio.onended=()=>{if(!ytActive&&audio.ended)next(true)};
+audio.onpause=()=>{if(!ytActive&&audio.paused&&!audio.ended){mediaPosAt=0;handlePause()}};
+audio.onplay=()=>{if(!ytActive&&!audio.paused){mediaPosAt=0;handlePlay()}};
+audio.onloadedmetadata=audio.onratechange=()=>{if(!ytActive){mediaPosAt=0;tick()}};
 audio.ontimeupdate=tick;
 setInterval(()=>{if(!ytActive&&!audio.paused)persistPosition()},5000);
 // Online progress, duration sync and natural end detection (the iframe player has no timeupdate event).
@@ -1014,6 +1058,11 @@ document.addEventListener('error',e=>{
 // visible again, so returning to the browser continues the song automatically.
 function onVisibilityChange(){
   clearTimeout(resumeTimer);
+  if(!ytActive&&audio.getAttribute('src')){
+    if(document.hidden)persistPosition();
+    mediaPosAt=0;syncPlaying();
+    return;
+  }
   if(document.hidden){
     persistPosition();
     if(ytActive&&ytLoadedFor===state.id&&!ytPaused){
@@ -1047,12 +1096,86 @@ function syncMediaSession(){
     if(Number.isFinite(d)&&d>0&&Number.isFinite(p))navigator.mediaSession.setPositionState({duration:d,playbackRate:state.speed||1,position:Math.min(d,Math.max(0,p))});
   }catch{}
 }
-if('mediaSession' in navigator)for(const [key,fn] of Object.entries({play:resume,pause:()=>pauseMedia(),nexttrack:()=>next(),previoustrack:previous,seekto:d=>seek(d.seekTime),seekbackward:d=>seek(mediaTime()-((d&&d.seekOffset)||10)),seekforward:d=>seek(mediaTime()+((d&&d.seekOffset)||10))})){
-  try{navigator.mediaSession.setActionHandler(key,fn)}catch{}
+if('mediaSession' in navigator)for(const [key,fn] of Object.entries({
+  play:resume,pause:pauseMedia,stop:()=>{pauseMedia();seek(0);persistPosition()},
+  nexttrack:()=>next(),previoustrack:previous,seekto:d=>seek(d.seekTime),
+  seekbackward:d=>seek(mediaTime()-((d&&d.seekOffset)||10)),seekforward:d=>seek(mediaTime()+((d&&d.seekOffset)||10))
+})){
+  try{navigator.mediaSession.setActionHandler(key,details=>{
+    if(document.hidden&&now().yt&&key!=='pause'&&key!=='stop')return;
+    fn(details);
+  })}catch{}
 }
 function modal(title,content){
   dialog.innerHTML=`<div class="sidehead"><h2>${h(title)}</h2>${btn('dismiss','x','Close')}</div>${content}`;
   if(!dialog.open)dialog.showModal();dialog.scrollTop=0;
+}
+// Only offer a switch for an unambiguous artist and title. Playback always
+// stops the embed before starting the listener's independent file.
+function matchingCopies(files){
+  const norm=s=>String(s||'').normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ');
+  const key=t=>{
+    const artist=norm(t?.artist),title=norm(t?.name);
+    if(!artist||!title||['online','unknown artist','local artist'].includes(artist))return '';
+    return JSON.stringify([artist,title]);
+  };
+  const bySong=new Map();
+  for(const file of files){
+    const k=key(file);
+    if(k)bySong.set(k,bySong.has(k)?null:file);
+  }
+  return t=>t?.yt?bySong.get(key(t)):null;
+}
+function backgroundPosition(){
+  const pos=ytActive&&ytLoadedFor===state.id?ytResumePoint():state.position;
+  return Number.isFinite(pos)&&pos>0?pos:0;
+}
+function continueURL(t){
+  // If an unavailable embed was replaced, continue the version being heard.
+  let video=t.yt;
+  if(ytActive&&ytLoadedFor===t.id&&ytReady){
+    try{
+      const playing=youtubeVideoFromLink(ytPlayer.getVideoUrl());
+      if(playing)video=playing;
+    }catch{}
+  }
+  const seconds=Math.floor(backgroundPosition());
+  return youtubeWatchUrl(video)+(seconds?'&t='+seconds+'s':'');
+}
+function backgroundOptions(){
+  const t=now(),copy=t.yt&&matchingCopies(locals)(t);
+  const title=`<div class="listenSong">${art(t)}<span class="lines"><b>${h(t.name)}</b><small>${h(t.artist)}</small></span></div>`;
+  let choices='';
+  if(t.yt){
+    if(copy)choices+=option('localcopy:'+t.id,'headphones','Play my copy here')+
+      '<p>Continue from this point using your file. Matching songs in the queue will also use your files.</p>';
+    choices+='<p>This song uses a YouTube embed. To lock your screen, open it in the YouTube app with Premium. This tab will pause.</p>'+
+      `<a id="continueSong" class="listenLink" target="_blank" rel="noopener" href="${h(continueURL(t))}">${svg('external-link',18)}Open in YouTube<span>${fmt(backgroundPosition())}</span></a>`;
+  }else{
+    choices+='<p>'+(isPaused()?'Start playback, then switch apps or lock your screen.':'You can switch apps or lock your screen now.')+' Keep this tab open. Available controls depend on your device.</p>';
+    if(isPaused())choices+=option('play:'+t.id,'play','Resume playback');
+  }
+  const loop=loopMode()?'':'<div class="listenMore"><h3>Listen here for free</h3><p>Switch to an original lofi instrumental. It loops until you pause or turn off repeat.</p>'+
+    option('lofiloop','headphones','Play Window Seat on repeat')+'</div>';
+  modal('Background play',title+choices+loop+
+    '<div class="listenMore"><h3>On this device</h3><p>Play your files with the screen off on supported phones. Name files “Artist - Title” to match songs. The queue waits at online songs while locked.</p>'+
+    (locals.length?option('open:files','folder-open','Local Files · '+qty(locals.length)):'')+
+    option('import','upload','Import audio files')+'</div>');
+  const link=$('continueSong');
+  if(link)link.onclick=event=>{
+    if(state.id!==t.id){event.preventDefault();backgroundOptions();return}
+    link.href=continueURL(t);
+    if(ytActive)pauseMedia();
+    dialog.close();
+  };
+}
+function playLocalCopy(id){
+  const match=matchingCopies(locals),copy=match(now());
+  if(state.id!==id||!copy){backgroundOptions();return}
+  const position=backgroundPosition();
+  const queue=state.queue.map(song=>match(track(song))?.id||song);
+  state.copyQueue=[copy.id,...queue];
+  select(copy.id,queue,'copies',true,false,position<copy.duration?position:0);
 }
 function playlistEditor(id,seed){
   const list=id?collection(id):null;
@@ -1147,7 +1270,7 @@ function makePrompt(){
 }
 function settings(){
   modal('Settings',
-
+    option('background','headphones','Background play')+
     option('import','upload','Import audio files')+option('open:files','folder-open','Local Files')+
     option('open:history','history','Listening history')+
     option('auto',state.auto?'circle-check':'circle-plus','Autoplay similar songs · '+(state.auto?'On':'Off'))+
@@ -1205,6 +1328,9 @@ async function act(spec,el){
     case 'sort':choices('Sort by','order',['Custom order','Title','Artist','Duration']);break;
     case 'order':sort=id;paintMain();break;
     case 'toggle':if(isPaused())resume();else pauseMedia();break;
+    case 'background':backgroundOptions();break;
+    case 'lofiloop':select(lofiLoop.id,state.queue,lofiLoop.id);break;
+    case 'localcopy':playLocalCopy(id);break;
     case 'video':showVideo=!showVideo;playback();break;
     case 'play':
       if(!isPaused()&&(isSong(id)?state.id===id:state.source===id)){pauseMedia();break}
@@ -1222,7 +1348,10 @@ async function act(spec,el){
       if(state.shuffle){state.unshuffled=[...state.queue];state.queue=shuffled(state.queue)}
       else if(state.unshuffled){const old=state.unshuffled;state.queue.sort((a,b)=>old.indexOf(a)-old.indexOf(b));delete state.unshuffled}
       message('Shuffle '+(state.shuffle?'on':'off'));syncToggles();side();break;
-    case 'repeat':state.repeat=(state.repeat+1)%3;message(['Repeat off','Repeat all','Repeat one'][state.repeat]);syncToggles();break;
+    case 'repeat':
+      if(loopMode()){state.source='radio';state.repeat=0}
+      else state.repeat=(state.repeat+1)%3;
+      audio.loop=state.repeat===2;message(['Repeat off','Repeat all','Repeat one'][state.repeat]);syncToggles();break;
     case 'mute':if(state.volume){state.lastVol=state.volume;state.volume=0}else state.volume=state.lastVol||.7;
       applyVolume();syncVolume();break;
     case 'expand':full=true;playback();break;
@@ -1368,7 +1497,7 @@ async function localLibrary(){
   const validCollection=id=>!!collection(id);
   state.likes=clean(state.likes);state.recent=clean(state.recent);state.hidden=clean(state.hidden);
   state.omitted=values(state.omitted.filter(validCollection));
-  state.queue=clean(state.queue);state.past=clean(state.past);
+  state.queue=clean(state.queue);state.past=clean(state.past);state.copyQueue=clean(state.copyQueue);
   state.saved=values(state.saved.filter(validCollection));state.pins=values(state.pins.filter(validCollection));
   state.custom=state.custom.filter(p=>p&&p.id&&Array.isArray(p.ids)).map(p=>({...p,ids:clean(p.ids)}));
   if(!track(state.id)){state.id=catalog[0].id;state.position=0}
@@ -1380,7 +1509,7 @@ async function removeFile(id){
   await useStore('readwrite',s=>s.delete(id));
   if(state.id===id)select(catalog[0].id,[],'p0',false,false);
   locals=locals.filter(t=>t.id!==id);syncTracks();
-  for(const k of ['likes','queue','past','recent','hidden'])state[k]=exclude(state[k],id);
+  for(const k of ['likes','queue','past','recent','hidden','copyQueue'])state[k]=exclude(state[k],id);
   for(const p of state.custom)p.ids=exclude(p.ids,id);
   delete state.plays[id];delete state.marks[id];save();render();message('Removed local copy');
 }
@@ -1549,15 +1678,16 @@ function restoreControl(ref){
   return el;
 }
 function syncToggles(){
+  const mode=loopMode()?2:state.repeat;
   for(const b of document.querySelectorAll('[data-do="repeat"],[data-do="shuffle"]')){
-    const repeat=b.dataset.do==='repeat',on=repeat?!!state.repeat:state.shuffle;
+    const repeat=b.dataset.do==='repeat',on=repeat?!!mode:state.shuffle;
     b.classList.toggle('green',on);
     b.classList.toggle('dot',on&&!!b.closest('.controls'));
     b.setAttribute('aria-pressed',String(!!on));
     if(repeat){
-      const label=['Repeat off','Repeat all','Repeat one'][state.repeat];
+      const label=['Repeat off','Repeat all','Repeat one'][mode];
       b.title=label;b.setAttribute('aria-label',label);
-      b.innerHTML=svg(state.repeat===2?'repeat-1':'repeat',b.closest('#expanded')?25:19);
+      b.innerHTML=svg(mode===2?'repeat-1':'repeat',b.closest('#expanded')?25:19);
     }
   }
 }

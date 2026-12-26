@@ -72,6 +72,12 @@ test('The backend serves all app files, honors range requests and denies ads',as
   }
   const range=await fetch(base+'sans.woff2',{headers:{Range:'bytes=0-255'}});
   assert.equal(range.status,206);assert.equal((await range.arrayBuffer()).byteLength,256);
+  const clip=await fetch(base+'window-seat.mp3',{headers:{Range:'bytes=0-1'}});
+  assert.equal(clip.status,206);
+  assert.equal(clip.headers.get('content-type'),'audio/mpeg');
+  assert.match(clip.headers.get('content-range'),/^bytes 0-1\/\d+$/);
+  assert.equal((await clip.arrayBuffer()).byteLength,2);
+  assert.equal((await fetch(base+'other.mp3')).status,403);
   assert.equal(permitted(new URL('https://other.example/Music/app.js'),scope),false);
 });
 
@@ -117,7 +123,14 @@ test('A cold service worker caches the complete app and serves it without a netw
   assert.equal((await read('api/youtube/../../secrets')).status,403);
   assert.equal((await read('api/other')).status,403);
   assert.equal((await read('sans.woff2',{Range:'bytes=12-20'})).status,206);
-  assert.equal(source('sw.js').includes("prefix+'2.3.1'"),true);
+  // The optional loop is fetched only on demand. Pass the original range
+  // request through to the host, without making every install download audio.
+  assert.ok(!files.includes('window-seat.mp3'));
+  context.fetch=req=>new Response(req.headers.get('range'),{status:206});
+  const clip=await read('window-seat.mp3',{Range:'bytes=0-1'});
+  assert.equal(clip.status,206);assert.equal(await clip.text(),'bytes=0-1');
+  assert.equal((await read('other.mp3')).status,403);
+  assert.equal(source('sw.js').includes("prefix+'2.4.0'"),true);
 });
 
 test('iTunes helpers normalize preview clips and search URLs',()=>{
@@ -393,7 +406,7 @@ test('shareBase falls back to lofimusic.in for local/native hosts and preserves 
   const html=source('index.html');
   assert.ok(html.includes('<link rel="canonical" href="https://lofimusic.in/">'));
   assert.ok(html.includes('<meta property="og:url" content="https://lofimusic.in/">'));
-  assert.ok(source('sw.js').includes("prefix+'2.3.1'"));
+  assert.ok(source('sw.js').includes("prefix+'2.4.0'"));
 });
 
 test('Mobile background interruptions resume online songs from the saved spot',()=>{
