@@ -29,8 +29,8 @@ namespace MusicDesktop
         Border Sidebar, PlayerBar, RightPanel, VideoPanel, ToastBorder, ModalCard;
         Grid ModalLayer;
         TextBox SearchBox;
-        TextBlock SearchPlaceholder, SidebarProfileName, ToastText, VideoTitle;
-        Button ClearSearchBtn, BackBtn, ForwardBtn, SidebarProfileButton;
+        TextBlock SearchPlaceholder, ToastText, VideoTitle;
+        Button ClearSearchBtn, BackBtn, ForwardBtn;
         readonly Dictionary<string, Path> navIcons = new Dictionary<string, Path>();
         readonly Dictionary<string, TextBlock> navLabels = new Dictionary<string, TextBlock>();
 
@@ -56,7 +56,7 @@ namespace MusicDesktop
         bool suppressSearch = false, userSeeking = false, userVolume = false, volumeDirty = false;
         string panel = "";
         bool showVideo = false;
-        bool exiting = false, recorded = false, onboardingShown = false;
+        bool exiting = false, recorded = false;
         DateTime lastPoll = DateTime.MinValue;
         int tickCount = 0;
 
@@ -309,26 +309,10 @@ namespace MusicDesktop
             Ui.Place(libScroll, 0, 2);
             g.Children.Add(libScroll);
 
-            // Profile footer
             Border footer = new Border { BorderBrush = Theme.Line, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(10, 8, 10, 10) };
             Grid fg = new Grid();
             Ui.SetColumns(fg, new GridLength(1, GridUnitType.Star), GridLength.Auto);
-            SidebarProfileButton = new Button { Style = Theme.NavButton, Padding = new Thickness(8, 8, 8, 8), HorizontalContentAlignment = HorizontalAlignment.Stretch };
-            Grid prof = new Grid();
-            Ui.SetColumns(prof, GridLength.Auto, new GridLength(1, GridUnitType.Star));
-            Border av = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(17), Background = new SolidColorBrush(Color.FromRgb(0x53, 0x53, 0x53)) };
-            av.Child = Theme.Label(((State.name ?? "M").Trim().Length > 0 ? State.name.Trim().Substring(0, 1) : "M").ToUpperInvariant(), 15, Theme.TextBrush, FontWeights.Bold);
-            ((TextBlock)av.Child).HorizontalAlignment = HorizontalAlignment.Center;
-            prof.Children.Add(av);
-            StackPanel pText = new StackPanel { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-            SidebarProfileName = Theme.Label(State.name ?? "Music Fan", 14, Theme.TextBrush, FontWeights.SemiBold);
-            pText.Children.Add(SidebarProfileName);
-            pText.Children.Add(Theme.Label("Local profile", 12, Theme.Muted));
-            Ui.Place(pText, 1, 0);
-            prof.Children.Add(pText);
-            SidebarProfileButton.Content = prof;
-            SidebarProfileButton.Click += (s, e) => Navigate("settings");
-            fg.Children.Add(SidebarProfileButton);
+            fg.Children.Add(Theme.Label("Settings", 14, Theme.Muted));
             Button gear = Theme.IconBtn("settings", 19, "Settings", () => Navigate("settings"));
             gear.Margin = new Thickness(4, 0, 0, 0);
             Ui.Place(gear, 1, 0);
@@ -611,8 +595,7 @@ namespace MusicDesktop
             catch (Exception ex) { MusicApp.Log("engine init: " + ex.Message); }
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (!State.onboarded && !onboardingShown) ShowOnboarding(false, false);
-                else { StartEnginePrepared(); }
+                StartEnginePrepared();
             }), DispatcherPriority.ApplicationIdle);
         }
 
@@ -646,7 +629,7 @@ namespace MusicDesktop
                 e.Cancel = true;
                 PersistPosition();
                 SaveVolumeIfDirty();
-                MusicApp.SaveProfiles();
+                MusicApp.SaveLibrary();
                 SaveWindowSettings();
                 MusicApp.SaveSettings();
                 Hide();
@@ -662,7 +645,7 @@ namespace MusicDesktop
             try { tickTimer.Stop(); } catch { }
             PersistPosition();
             SaveVolumeIfDirty();
-            MusicApp.SaveProfiles();
+            MusicApp.SaveLibrary();
             SaveWindowSettings();
             MusicApp.SaveSettings();
             try { if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; } } catch { }
@@ -703,7 +686,7 @@ namespace MusicDesktop
             if (key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { FocusSearch(); e.Handled = true; return; }
             if (key == Key.Escape)
             {
-                if (ModalLayer.Visibility == Visibility.Visible && !onboardingShown) { CloseModal(); e.Handled = true; return; }
+                if (ModalLayer.Visibility == Visibility.Visible) { CloseModal(); e.Handled = true; return; }
                 if (panel != "") { panel = ""; UpdateRightPanel(); UpdatePlayerBar(); e.Handled = true; return; }
             }
             if (typing) return;
@@ -792,14 +775,8 @@ namespace MusicDesktop
             }
         }
 
-        void UpdateProfileChrome()
-        {
-            if (SidebarProfileName != null) SidebarProfileName.Text = State.name ?? "Music Fan";
-        }
-
         void RenderAll(bool animate)
         {
-            UpdateProfileChrome();
             RenderSidebarLibrary();
             RenderContent(false, animate);
             UpdatePlayerBar();
@@ -813,7 +790,6 @@ namespace MusicDesktop
             double scroll = preserveScroll ? ContentScroll.VerticalOffset : 0;
             UpdateNavActive();
             UpdateNavButtons();
-            UpdateProfileChrome();
             Content.Children.Clear();
             FrameworkElement view = null;
             try
@@ -1050,14 +1026,14 @@ namespace MusicDesktop
 
         void SaveNow()
         {
-            MusicApp.SaveProfiles();
+            MusicApp.SaveLibrary();
         }
 
         void SaveVolumeIfDirty()
         {
             if (!volumeDirty) return;
             volumeDirty = false;
-            MusicApp.SaveProfiles();
+            MusicApp.SaveLibrary();
         }
 
         double DurationForSeek()
@@ -1197,10 +1173,10 @@ namespace MusicDesktop
             }
             if ((s.auto || !natural) && cur.type == "Music")
             {
-                List<string> ids = CatalogService.Recommend(MusicApp.AllTracks(), s, cur);
+                List<string> ids = CatalogService.Suggestions(cur);
                 if (ids.Count > 0)
                 {
-                    StartList(ids.Take(12).ToList(), null, "radio");
+                    PlayTrack(ids[0], new List<string>(), "radio");
                     return;
                 }
             }
@@ -1613,8 +1589,7 @@ namespace MusicDesktop
                     RightPanelContent.Children.Add(BuildQueueRow(qt, idx, true, false));
                 }
             }
-            List<string> recs = CatalogService.Recommend(MusicApp.AllTracks(), s, t)
-                .Where(id => id != t.id && !s.queue.Contains(id) && !s.hidden.Contains(id)).Take(6).ToList();
+            List<string> recs = CatalogService.Suggestions(t);
             List<Track> group = new List<Track>();
             foreach (string id in recs) { Track rt = MusicApp.Track(id); if (rt != null) group.Add(rt); }
             if (group.Count > 0)

@@ -63,6 +63,21 @@ namespace MusicDesktop
 
         FrameworkElement MakeCard(string id)
         {
+            Track song = MusicApp.Track(id);
+            if (song != null)
+            {
+                Button tile = new Button { Style = Theme.CardButton, Width = 186, ToolTip = song.name + " · " + song.artist };
+                StackPanel body = new StackPanel { Width = 164 };
+                body.Children.Add(Theme.Art(song.image ?? "", 164, 164, 8, "music-2", 46));
+                TextBlock title = Theme.Label(song.name, 14.5, Theme.TextBrush, FontWeights.SemiBold);
+                title.Margin = new Thickness(0, 10, 0, 3);
+                body.Children.Add(title);
+                body.Children.Add(Theme.Label(song.artist, 12.5, Theme.Muted));
+                tile.Content = body;
+                tile.Click += (sender, args) => PlaySingle(song.id);
+                tile.ContextMenu = BuildTrackMenu(song, null, "radio");
+                return tile;
+            }
             CollectionInfo o = CatalogService.ResolveCollection(id);
             if (o == null) return null;
             const double artSize = 164;
@@ -116,6 +131,11 @@ namespace MusicDesktop
         }
 
         // =====================================================================
+        void PlaySingle(string id)
+        {
+            if (State.id == id) TogglePlay();
+            else PlayTrack(id, State.source == "radio" ? State.queue.Where(x => x != id).ToList() : new List<string>(), "radio");
+        }
         // Home
         // =====================================================================
 
@@ -123,6 +143,7 @@ namespace MusicDesktop
         {
             HomeData data = CatalogService.Home();
             StackPanel root = new StackPanel();
+            Track lead = data.Lead;
 
             // Hero
             Grid hero = new Grid { Height = 252, Margin = new Thickness(8, 6, 8, 10) };
@@ -137,20 +158,21 @@ namespace MusicDesktop
             Grid heroInner = new Grid { Margin = new Thickness(30, 24, 30, 26) };
             Ui.SetColumns(heroInner, new GridLength(1, GridUnitType.Star), GridLength.Auto);
             StackPanel text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            TextBlock eyebrow = Theme.Label("MADE FOR YOU", 12, new SolidColorBrush(Color.FromRgb(0xB9, 0xA8, 0xE8)), FontWeights.SemiBold);
+            TextBlock eyebrow = Theme.Label(lead != null && State.recent.Contains(lead.id) ? "JUMP BACK IN" : "SONG OF THE DAY", 12, new SolidColorBrush(Color.FromRgb(0xB9, 0xA8, 0xE8)), FontWeights.SemiBold);
             text.Children.Add(eyebrow);
-            TextBlock h1 = Theme.Label(data.Title, 40, Theme.TextBrush, FontWeights.Bold, true);
+            TextBlock h1 = Theme.Label(lead?.name ?? "Music", 36, Theme.TextBrush, FontWeights.Bold);
             h1.Margin = new Thickness(0, 8, 0, 6);
             text.Children.Add(h1);
-            TextBlock sub = Theme.Label("Daily mixes, fresh picks and favorites shaped by what you play, like and love.", 14.5, new SolidColorBrush(Color.FromRgb(0xD0, 0xCB, 0xDB)), FontWeights.Normal, true);
+            TextBlock sub = Theme.Label(lead?.artist ?? "Browse your library", 14.5, new SolidColorBrush(Color.FromRgb(0xD0, 0xCB, 0xDB)), FontWeights.Normal, true);
             sub.MaxWidth = 520; sub.HorizontalAlignment = HorizontalAlignment.Left;
             sub.Margin = new Thickness(0, 0, 0, 16);
             text.Children.Add(sub);
             StackPanel heroButtons = new StackPanel { Orientation = Orientation.Horizontal };
-            Button playDaily = Theme.PrimaryButtonOf("play", "Play daily mix", () =>
+            Button playDaily = Theme.PrimaryButtonOf("play", lead == null ? "Browse songs" :
+                (State.id == lead.id && Engine.IsPlaying ? "Pause" : "Play"), () =>
             {
-                CollectionInfo d0 = CatalogService.ResolveCollection("d0");
-                if (d0 != null) StartList(d0.Ids, null, d0.Id);
+                if (lead != null) PlaySingle(lead.id);
+                else Navigate("search");
             });
             heroButtons.Children.Add(playDaily);
             Button openDiscover = Theme.MakeButton(Theme.Label("Discover Weekly", 14, Theme.TextBrush, FontWeights.SemiBold), "Open Discover Weekly", () => Navigate("discover"), Theme.OutlinePill);
@@ -160,17 +182,10 @@ namespace MusicDesktop
             text.Children.Add(heroButtons);
             heroInner.Children.Add(text);
 
-            // hero art: favorite artist or the top daily mix cover
-            string heroArt = "";
-            if (State.favorites.Count > 0)
-            {
-                ArtistInfo fav = MusicApp.Catalog.artists.FirstOrDefault(a => a.id == State.favorites[0]);
-                if (fav != null) heroArt = fav.image;
-            }
-            if (string.IsNullOrEmpty(heroArt)) heroArt = MusicApp.Catalog.daily.Count > 0 ? MusicApp.Catalog.daily[0].image : (MusicApp.Catalog.catalog.Count > 0 ? MusicApp.Catalog.catalog[0].image : "");
+            string heroArt = lead?.image ?? "";
             if (!string.IsNullOrEmpty(heroArt))
             {
-                Border art = Theme.Art(heroArt, 168, 168, State.favorites.Count > 0 ? 84 : 18, "music-2", 54);
+                Border art = Theme.Art(heroArt, 168, 168, 18, "music-2", 54);
                 art.VerticalAlignment = VerticalAlignment.Center;
                 art.Margin = new Thickness(24, 0, 6, 0);
                 art.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 30, ShadowDepth = 6, Opacity = 0.5, Color = Colors.Black };
@@ -255,7 +270,7 @@ namespace MusicDesktop
             }
             double total = 0;
             foreach (string id in col.Ids) { Track t = MusicApp.Track(id); if (t != null) total += t.duration; }
-            string meta = (col.Id == "liked" || files || history || youtube || col.Editable ? (State.name ?? "Music Fan") : (col.Artist != "" ? col.Artist : "Music"));
+            string meta = (col.Id == "liked" || files || history || youtube || col.Editable ? ("You") : (col.Artist != "" ? col.Artist : "Music"));
             string metaLine = meta + "  •  " + CatalogService.Qty(col.Ids.Count);
             if (total > 0) metaLine += "  •  " + FmtLong(total);
             text.Children.Add(Theme.Label(metaLine, 13.5, Theme.Muted));
@@ -814,7 +829,7 @@ namespace MusicDesktop
             Ui.Place(lines, 1, 0);
             tg.Children.Add(lines);
             titleBtn.Content = tg;
-            titleBtn.Click += (s, e) => StartList(resultIds, t.id, "search");
+            titleBtn.Click += (s, e) => PlaySingle(t.id);
             Ui.Place(titleBtn, 1, 0);
             g.Children.Add(titleBtn);
 

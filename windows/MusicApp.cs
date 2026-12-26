@@ -9,14 +9,14 @@ using System.Web.Script.Serialization;
 
 namespace MusicDesktop
 {
-    // Shared application state: catalog, profiles, settings and the local file library.
+    // Shared application state: catalog, device library, settings and the local file library.
     // Everything is stored on this device under %LOCALAPPDATA%\Music\Desktop.
     public static class MusicApp
     {
         public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Music", "Desktop");
         public static readonly string ArtCacheDir = Path.Combine(Root, "art");
         public static readonly string WebViewDir = Path.Combine(Root, "WebView2");
-        public static readonly string ProfilesPath = Path.Combine(Root, "profiles.json");
+        public static readonly string LibraryPath = Path.Combine(Root, "library.json");
         public static readonly string SettingsPath = Path.Combine(Root, "settings.json");
         public static readonly string LocalsPath = Path.Combine(Root, "locals.json");
         public static readonly string LogPath = Path.Combine(Root, "music.log");
@@ -25,7 +25,6 @@ namespace MusicDesktop
         public static CatalogData Catalog;
         public static Dictionary<string, string> IconData;
         public static string PlayerHtml;
-        public static ProfilesFile Profiles;
         public static SettingsData Settings;
         public static List<Track> Locals = new List<Track>();
         public static List<Track> Extras = new List<Track>();
@@ -34,25 +33,7 @@ namespace MusicDesktop
         static readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         static readonly object saveLock = new object();
 
-        public static AppState State
-        {
-            get { return Current.state; }
-        }
-
-        public static ProfileData Current
-        {
-            get
-            {
-                if (Profiles == null) Profiles = new ProfilesFile();
-                ProfileData p = Profiles.profiles.FirstOrDefault(x => x.id == Profiles.activeId);
-                if (p == null)
-                {
-                    p = Profiles.profiles.FirstOrDefault();
-                    if (p != null) Profiles.activeId = p.id;
-                }
-                return p;
-            }
-        }
+        public static AppState State { get; private set; }
 
         public static void EnsureDirectories()
         {
@@ -121,27 +102,27 @@ namespace MusicDesktop
             try { PlayerHtml = ResourceText("Music.player.html"); } catch (Exception ex) { Log("player: " + ex.Message); PlayerHtml = ""; }
 
             string pRaw = null, sRaw = null, lRaw = null;
-            try { if (File.Exists(ProfilesPath)) pRaw = File.ReadAllText(ProfilesPath, Encoding.UTF8); } catch { }
+            try { if (File.Exists(LibraryPath)) pRaw = File.ReadAllText(LibraryPath, Encoding.UTF8); } catch { }
             try { if (File.Exists(SettingsPath)) sRaw = File.ReadAllText(SettingsPath, Encoding.UTF8); } catch { }
             try { if (File.Exists(LocalsPath)) lRaw = File.ReadAllText(LocalsPath, Encoding.UTF8); } catch { }
 
-            Profiles = Deserialize(pRaw, new ProfilesFile());
-            if (Profiles.profiles == null) Profiles.profiles = new List<ProfileData>();
-            Profiles.profiles = Profiles.profiles.Where(p => p != null).ToList();
-            foreach (ProfileData p in Profiles.profiles)
+            State = Deserialize(pRaw, new AppState());
+            if (!File.Exists(LibraryPath))
             {
-                if (string.IsNullOrEmpty(p.id)) p.id = Guid.NewGuid().ToString("N").Substring(0, 10);
-                if (p.state == null) p.state = NewState();
-                SanitizeState(p.state);
+                State = NewState();
+                // Only carry forward the library that was open in the previous version.
+                string legacy = Path.Combine(Root, "profiles.json");
+                if (File.Exists(legacy))
+                {
+                    try
+                    {
+                        ProfilesFile old = Deserialize(File.ReadAllText(legacy, Encoding.UTF8), new ProfilesFile());
+                        ProfileData selected = old.profiles?.FirstOrDefault(p => p != null && p.id == old.activeId);
+                        if (selected?.state != null) State = selected.state;
+                    }
+                    catch (Exception ex) { Log("Library migration: " + ex.Message); }
+                }
             }
-            if (Profiles.profiles.Count == 0)
-            {
-                ProfileData first = new ProfileData { id = Guid.NewGuid().ToString("N").Substring(0, 10), createdAt = NowMs() };
-                first.state = NewState();
-                Profiles.profiles.Add(first);
-                Profiles.activeId = first.id;
-            }
-            if (Profiles.profiles.All(p => p.id != Profiles.activeId)) Profiles.activeId = Profiles.profiles[0].id;
 
             Settings = Deserialize(sRaw, new SettingsData());
             if (Settings.width < 980 || Settings.height < 620) { Settings.width = 1280; Settings.height = 840; }
@@ -158,16 +139,13 @@ namespace MusicDesktop
                 if (string.IsNullOrEmpty(t.genre)) t.genre = "Local";
                 if (t.bpm <= 0) t.bpm = 100;
             }
-            RebuildIndex();
-            foreach (ProfileData p in Profiles.profiles)
+            SanitizeState(State);
+            if (Track(State.id) == null)
             {
-                if (p.state != null && !string.IsNullOrEmpty(p.state.id) && Track(p.state.id) == null)
-                {
-                    p.state.id = Catalog.catalog.Count > 0 ? Catalog.catalog[0].id : "";
-                    p.state.position = 0;
-                }
+                State.id = Catalog.catalog.Count > 0 ? Catalog.catalog[0].id : "";
+                State.position = 0;
             }
-            SaveProfiles();
+            SaveLibrary();
         }
 
         public static long NowMs()
@@ -181,8 +159,7 @@ namespace MusicDesktop
             if (Catalog != null)
             {
                 if (Catalog.catalog.Count > 0) s.id = Catalog.catalog[0].id;
-                MixInfo mix = Catalog.mixes != null ? Catalog.mixes.FirstOrDefault(x => x.id == "p0") : null;
-                if (mix != null && mix.ids != null) s.queue = mix.ids.Skip(1).ToList();
+                s.source = "radio";
             }
             return s;
         }
@@ -200,7 +177,6 @@ namespace MusicDesktop
             if (s.queue == null) s.queue = new List<string>();
             if (s.past == null) s.past = new List<string>();
             if (s.youtube == null) s.youtube = new List<Track>();
-            if (s.favorites == null) s.favorites = new List<string>();
             s.custom = s.custom.Where(p => p != null && !string.IsNullOrEmpty(p.id)).ToList();
             foreach (Playlist p in s.custom)
             {
@@ -208,18 +184,12 @@ namespace MusicDesktop
                 if (p.name == null) p.name = "Playlist";
                 if (p.description == null) p.description = "";
             }
-            if (string.IsNullOrEmpty(s.name)) s.name = "Music Fan";
             if (string.IsNullOrEmpty(s.id) && Catalog != null && Catalog.catalog.Count > 0) s.id = Catalog.catalog[0].id;
             if (string.IsNullOrEmpty(s.source)) s.source = "p0";
             if (s.volume < 0 || s.volume > 1) s.volume = 0.7;
             if (s.lastVol <= 0 || s.lastVol > 1) s.lastVol = 0.7;
             if (s.speed <= 0 || s.speed > 4) s.speed = 1;
-            s.favorites = s.favorites.Where(id => Catalog != null && Catalog.artists.Any(a => a.id == id)).Distinct().ToList();
             s.custom = s.custom.GroupBy(p => p.id).Select(g => g.First()).ToList();
-            // Drop old demo entries that no longer resolve to real songs or collections.
-            List<string> valid = s.likes.Concat(s.saved).Concat(s.recent).Concat(s.hidden).Concat(s.omitted)
-                .Concat(s.queue).Concat(s.past).Concat(s.pins).Concat(s.youtube.Select(t => t.id))
-                .Concat(s.custom.SelectMany(p => p.ids)).Distinct().ToList();
             RebuildIndex();
             HashSet<string> songs = new HashSet<string>(index.Keys);
             s.likes = s.likes.Where(songs.Contains).Distinct().ToList();
@@ -256,10 +226,9 @@ namespace MusicDesktop
             if (Catalog != null)
                 foreach (Track t in Catalog.catalog) if (t != null && !string.IsNullOrEmpty(t.id)) index[t.id] = t;
             foreach (Track t in Locals) if (t != null && !string.IsNullOrEmpty(t.id)) index[t.id] = t;
-            if (Profiles != null)
-                foreach (ProfileData p in Profiles.profiles)
-                    if (p != null && p.state != null && p.state.youtube != null)
-                        foreach (Track t in p.state.youtube) if (t != null && !string.IsNullOrEmpty(t.id) && !string.IsNullOrEmpty(t.yt)) index[t.id] = t;
+            if (State != null && State.youtube != null)
+                foreach (Track t in State.youtube)
+                    if (t != null && !string.IsNullOrEmpty(t.id) && !string.IsNullOrEmpty(t.yt)) index[t.id] = t;
             foreach (Track t in Extras) if (t != null && !string.IsNullOrEmpty(t.id)) index[t.id] = t;
             foreach (Track t in SearchResults) if (t != null && !string.IsNullOrEmpty(t.id)) index[t.id] = t;
         }
@@ -296,9 +265,9 @@ namespace MusicDesktop
             return list;
         }
 
-        public static void SaveProfiles()
+        public static void SaveLibrary()
         {
-            WriteAtomic(ProfilesPath, Serialize(Profiles));
+            WriteAtomic(LibraryPath, Serialize(State));
         }
 
         public static void SaveSettings()
@@ -403,7 +372,7 @@ namespace MusicDesktop
                 s.youtube.Insert(0, existing);
             }
             RebuildIndex();
-            SaveProfiles();
+            SaveLibrary();
             return existing;
         }
 
@@ -453,7 +422,7 @@ namespace MusicDesktop
             Locals.Add(t);
             RebuildIndex();
             SaveLocals();
-            SaveProfiles();
+            SaveLibrary();
             return t;
         }
 
@@ -471,38 +440,8 @@ namespace MusicDesktop
             }
             RebuildIndex();
             SaveLocals();
-            SaveProfiles();
+            SaveLibrary();
         }
 
-        public static ProfileData CreateProfile(string name)
-        {
-            ProfileData p = new ProfileData { id = Guid.NewGuid().ToString("N").Substring(0, 10), createdAt = NowMs() };
-            p.state = NewState();
-            p.state.name = string.IsNullOrWhiteSpace(name) ? "Music Fan" : name.Trim();
-            Profiles.profiles.Add(p);
-            Profiles.activeId = p.id;
-            SaveProfiles();
-            return p;
-        }
-
-        public static void SwitchProfile(string id)
-        {
-            if (Profiles.profiles.Any(p => p.id == id))
-            {
-                Profiles.activeId = id;
-                RebuildIndex();
-                SaveProfiles();
-            }
-        }
-
-        public static bool DeleteProfile(string id)
-        {
-            if (Profiles.profiles.Count <= 1 || Profiles.profiles.All(p => p.id != id)) return false;
-            Profiles.profiles.RemoveAll(p => p.id == id);
-            if (Profiles.activeId == id) Profiles.activeId = Profiles.profiles[0].id;
-            RebuildIndex();
-            SaveProfiles();
-            return true;
-        }
     }
 }

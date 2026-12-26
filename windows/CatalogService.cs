@@ -14,10 +14,10 @@ namespace MusicDesktop
 
     public class HomeData
     {
-        public string Title { get; set; }
+        public Track Lead { get; set; }
         public List<string> Pins { get; set; }
         public List<ShelfData> Shelves { get; set; }
-        public HomeData() { Title = "Made For You"; Pins = new List<string>(); Shelves = new List<ShelfData>(); }
+        public HomeData() { Pins = new List<string>(); Shelves = new List<ShelfData>(); }
     }
 
     public class SearchResults
@@ -29,7 +29,7 @@ namespace MusicDesktop
     }
 
     // Collections, recommendations and mix building - the same taste logic the web app uses,
-    // computed on this device from the embedded catalog and the active profile.
+    // computed on this device from the embedded catalog and the device library.
     public static class CatalogService
     {
         static AppState S { get { return MusicApp.State; } }
@@ -61,7 +61,7 @@ namespace MusicDesktop
             Playlist custom = s.custom.FirstOrDefault(x => x.id == id);
             if (custom != null)
             {
-                CollectionInfo c = Make(custom.id, custom.name, "Playlist", custom.ids, ImageOf(custom.ids), s.name);
+                CollectionInfo c = Make(custom.id, custom.name, "Playlist", custom.ids, ImageOf(custom.ids), "You");
                 c.Description = custom.description;
                 c.Editable = true;
                 return c;
@@ -145,7 +145,7 @@ namespace MusicDesktop
             if (o.Id == "history") return "History";
             if (o.Id == "discover") return "Playlist • " + Qty(o.Ids.Count);
             if (o.Kind == "Radio") return "Radio • " + Qty(o.Ids.Count);
-            if (o.Kind == "Playlist") return (o.Editable ? "Playlist • " + S.name : "Playlist") + " • " + Qty(o.Ids.Count);
+            if (o.Kind == "Playlist") return (o.Editable ? "Playlist • You" : "Playlist") + " • " + Qty(o.Ids.Count);
             return o.Artist != "" ? o.Artist : o.Kind;
         }
 
@@ -178,13 +178,10 @@ namespace MusicDesktop
             List<Track> list = tracks == null ? new List<Track>() : tracks.Where(t => t != null).ToList();
             Dictionary<string, double> genre = new Dictionary<string, double>();
             Dictionary<string, double> artist = new Dictionary<string, double>();
-            Dictionary<string, double> favGenre = new Dictionary<string, double>();
             List<string> likes = prefs.likes ?? new List<string>();
             Dictionary<string, int> plays = prefs.plays ?? new Dictionary<string, int>();
             List<string> hidden = prefs.hidden ?? new List<string>();
-            List<string> saved = prefs.saved ?? new List<string>();
             List<string> recent = prefs.recent ?? new List<string>();
-            HashSet<string> favArtist = new HashSet<string>(prefs.favorites ?? new List<string>());
             Dictionary<string, Track> byId = new Dictionary<string, Track>();
             foreach (Track t in list) if (!string.IsNullOrEmpty(t.id) && !byId.ContainsKey(t.id)) byId[t.id] = t;
 
@@ -199,18 +196,20 @@ namespace MusicDesktop
             foreach (string id in likes) { Track t; if (byId.TryGetValue(id, out t)) signal(t, 3); }
             foreach (KeyValuePair<string, int> kv in plays) { Track t; if (byId.TryGetValue(kv.Key, out t)) signal(t, Math.Min(4, kv.Value * 0.8)); }
             foreach (string id in hidden) { Track t; if (byId.TryGetValue(id, out t)) signal(t, -3); }
-            foreach (Track t in list)
+            for (int i = 0; i < Math.Min(8, recent.Count); i++)
             {
-                if (!favArtist.Contains(t.artistId ?? "")) continue;
-                string g = t.genre ?? "";
-                double gv; favGenre.TryGetValue(g, out gv); favGenre[g] = gv + 0.5;
-                signal(t, 0.35);
+                Track heard;
+                if (byId.TryGetValue(recent[i], out heard)) signal(heard, 2 - i * 0.25);
             }
+            HashSet<string> related = new HashSet<string>();
+            if (anchor != null)
+                foreach (MixInfo mix in MusicApp.Catalog.mixes)
+                    if (mix.ids.Contains(anchor.id)) related.UnionWith(mix.ids);
             long day = (long)((DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds / (86400000.0 * period));
             Dictionary<string, double> scores = new Dictionary<string, double>();
             foreach (Track t in list)
             {
-                if (t.type != "Music" || hidden.Contains(t.id) || (anchor != null && t.id == anchor.id)) continue;
+                if (t.type != "Music" || hidden.Contains(t.id) || prefs.omitted.Contains(t.id) || (anchor != null && t.id == anchor.id)) continue;
                 double sameArtist = 0;
                 if (anchor != null)
                 {
@@ -222,16 +221,13 @@ namespace MusicDesktop
                 double affinity = anchor == null ? 0 : sameArtist
                     + (anchor.genre == t.genre ? 10 : 0)
                     + Math.Max(0, 4 - Math.Abs((anchor.bpm <= 0 ? 100 : anchor.bpm) - (t.bpm <= 0 ? 100 : t.bpm)) / 6.0);
-                double favArtistBoost = !string.IsNullOrEmpty(t.artistId) && favArtist.Contains(t.artistId) ? 11 : 0;
-                double fg; favGenre.TryGetValue(t.genre ?? "", out fg);
-                double favGenreBoost = Math.Min(4.5, fg);
-                double savedArtist = !string.IsNullOrEmpty(t.artistId) && saved.Contains(t.artistId) && !favArtist.Contains(t.artistId) ? 2 : 0;
+                if (related.Contains(t.id)) affinity += 5;
                 double g; genre.TryGetValue(t.genre ?? "", out g);
                 string aKey = !string.IsNullOrEmpty(t.artistId) ? t.artistId : (t.artist ?? "");
                 double a; artist.TryGetValue(aKey, out a);
                 int seed = t.seed > 0 ? t.seed : (t.name ?? "").Length;
-                double score = affinity + favArtistBoost + favGenreBoost + Math.Min(7, g) + Math.Min(6, a) + savedArtist
-                    - (recent.Take(4).Contains(t.id) ? 2 : 0)
+                double score = affinity + Math.Min(7, g) + Math.Min(6, a)
+                    - (recent.Take(10).Contains(t.id) ? 12 : 0)
                     + Math.Sin((day + 7 * offset + 1) * seed) * 2;
                 scores[t.id] = score;
             }
@@ -275,14 +271,11 @@ namespace MusicDesktop
             return output.Take(12).ToList();
         }
 
-        public static List<ArtistInfo> FavoriteArtistsOrdered()
+        public static List<string> Suggestions(Track anchor)
         {
-            List<ArtistInfo> fav = S.favorites.Select(id => MusicApp.Catalog.artists.FirstOrDefault(a => a.id == id)).Where(a => a != null).ToList();
-            List<ArtistInfo> rest = MusicApp.Catalog.artists.Where(a => !S.favorites.Contains(a.id)).ToList();
-            fav.AddRange(rest);
-            return fav;
+            HashSet<string> skip = new HashSet<string>(S.queue.Concat(S.recent.Take(10)).Concat(S.past.Take(6)));
+            return Diverse(RecsFor(anchor).Where(id => !skip.Contains(id)), 6, 1);
         }
-
         public static HomeData Home()
         {
             AppState s = S;
@@ -290,9 +283,7 @@ namespace MusicDesktop
             List<string> baseIds = new List<string> { "liked", "p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10", "p11" };
             List<string> pinCandidates = new List<string>();
             pinCandidates.AddRange(s.custom.Select(x => x.id));
-            pinCandidates.AddRange(s.recent.Where(id => { Track t = MusicApp.Track(id); return t != null && t.type == "Music"; }).Take(2));
             if (s.youtube.Count > 0) pinCandidates.Add("youtube");
-            pinCandidates.AddRange(s.favorites.Take(2));
             pinCandidates.AddRange(baseIds);
             foreach (string id in pinCandidates.Distinct())
             {
@@ -301,48 +292,20 @@ namespace MusicDesktop
                 home.Pins.Add(id);
                 if (home.Pins.Count >= 8) break;
             }
-            home.Title = !string.IsNullOrEmpty(s.name) && !new[] { "Music Fan", "Guest" }.Contains(s.name)
-                ? "Made For " + s.name.Split(' ')[0]
-                : "Made For You";
-
-            ShelfData daily = new ShelfData { Key = "daily", Name = home.Title };
-            daily.Ids = MusicApp.Catalog.daily.Select(x => x.id).ToList();
-            home.Shelves.Add(daily);
-
-            ShelfData picks = new ShelfData { Key = "picks", Name = "Picked for you", Ids = UniquePicks() };
-            home.Shelves.Add(picks);
-
-            if (s.favorites.Count > 0)
-            {
-                ArtistInfo fav = MusicApp.Catalog.artists.FirstOrDefault(a => a.id == s.favorites[0]);
-                if (fav != null)
-                {
-                    Track favTrack = MusicApp.Catalog.catalog.FirstOrDefault(t => t.artistId == fav.id && !s.hidden.Contains(t.id));
-                    if (favTrack != null)
-                    {
-                        home.Shelves.Add(new ShelfData
-                        {
-                            Key = "because",
-                            Name = "Because you like " + fav.name,
-                            Ids = Diverse(RecsFor(favTrack), 10, 2)
-                        });
-                    }
-                }
-            }
-
-            List<string> recents = Clean(s.recent).Where(id => !s.omitted.Contains(id)).ToList();
-            if (recents.Count > 0) home.Shelves.Add(new ShelfData { Key = "recents", Name = "Recently played", Ids = recents });
-
-            home.Shelves.Add(new ShelfData
-            {
-                Key = "artists", Name = "Your favorite artists",
-                Ids = FavoriteArtistsOrdered().Take(20).Select(a => a.id).ToList()
-            });
-            home.Shelves.Add(new ShelfData
-            {
-                Key = "more", Name = "More of what you like",
-                Ids = new List<string> { "discover", "p8", "p6", "p9", "p10", "p1", "p11", "p4" }
-            });
+            List<string> recent = Clean(s.recent).Where(id => !s.hidden.Contains(id) && !s.omitted.Contains(id)).Take(9).ToList();
+            List<string> ranked = RecsFor(null);
+            home.Lead = MusicApp.Track(recent.Concat(s.likes).Concat(ranked).FirstOrDefault(id =>
+                MusicApp.Track(id) != null && !s.hidden.Contains(id) && !s.omitted.Contains(id)));
+            HashSet<string> used = new HashSet<string>(recent);
+            if (home.Lead != null) used.Add(home.Lead.id);
+            List<string> similar = recent.Count == 0 ? new List<string>() :
+                Diverse(RecsFor(home.Lead).Where(id => !used.Contains(id)), 10, 1);
+            used.UnionWith(similar);
+            home.Shelves.Add(new ShelfData { Key = "picks", Name = "Picked for you",
+                Ids = Diverse(ranked.Where(id => !used.Contains(id)).OrderBy(id => s.plays.ContainsKey(id) || s.likes.Contains(id)), 10, 1) });
+            if (similar.Count > 0) home.Shelves.Add(new ShelfData { Key = "because", Name = "Because you played " + home.Lead.name, Ids = similar });
+            home.Shelves.Add(new ShelfData { Key = "recents", Name = "Recently played", Ids = recent.Skip(1).ToList() });
+            home.Shelves.Add(new ShelfData { Key = "daily", Name = "Made for you", Ids = MusicApp.Catalog.daily.Select(x => x.id).ToList() });
             home.Shelves.RemoveAll(x => x.Ids.Count == 0);
             return home;
         }
@@ -378,11 +341,5 @@ namespace MusicDesktop
             return r;
         }
 
-        public static List<ArtistInfo> TopArtistsForOnboarding()
-        {
-            // Favorites first, then artists ordered by how many catalog songs they have.
-            List<ArtistInfo> list = MusicApp.Catalog.artists.OrderByDescending(a => MusicApp.Catalog.catalog.Count(t => t.artistId == a.id)).ThenBy(a => a.name).ToList();
-            return list.Take(28).ToList();
-        }
     }
 }

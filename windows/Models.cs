@@ -137,7 +137,6 @@ namespace MusicDesktop
 
     public class AppState
     {
-        public string name { get; set; }
         public List<string> likes { get; set; }
         public List<string> saved { get; set; }
         public List<Playlist> custom { get; set; }
@@ -160,12 +159,9 @@ namespace MusicDesktop
         public double position { get; set; }
         public List<Track> youtube { get; set; }
         public string ytApiKey { get; set; }
-        public List<string> favorites { get; set; }
-        public bool onboarded { get; set; }
 
         public AppState()
         {
-            name = "Music Fan";
             likes = new List<string>();
             saved = new List<string> { "p0", "p1", "p2", "p3", "p4", "p5", "r0", "r1", "r2", "a0", "a1" };
             custom = new List<Playlist>();
@@ -188,8 +184,6 @@ namespace MusicDesktop
             position = 0;
             youtube = new List<Track>();
             ytApiKey = "";
-            favorites = new List<string>();
-            onboarded = false;
         }
     }
 
