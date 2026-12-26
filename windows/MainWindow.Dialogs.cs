@@ -165,7 +165,7 @@ namespace MusicDesktop
             about.Margin = new Thickness(0, 8, 0, 0);
             aboutBody.Children.Add(about);
             aboutBody.Children.Add(Theme.MakeButton(PillText("rotate-ccw", "Check for updates"), "Check for updates", () => CheckForUpdates(true), Theme.OutlinePill));
-            root.Children.Add(SettingsSection("About", "Version 2.3", aboutBody));
+            root.Children.Add(SettingsSection("About", "Version 2.3.1", aboutBody));
 
             return root;
         }

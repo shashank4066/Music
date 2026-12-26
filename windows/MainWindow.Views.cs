@@ -48,7 +48,7 @@ namespace MusicDesktop
             bool playing = IsCollectionPlaying(collectionId);
             Button b = new Button
             {
-                Style = Theme.IconCircleButton, Width = size, Height = size, Background = Theme.Green,
+                Style = Theme.PlayCircleButton, Width = size, Height = size, Background = Theme.Green,
                 Content = Theme.Icon(playing ? "pause" : "play", size * 0.46, Theme.Black, 2, true),
                 ToolTip = playing ? "Pause" : "Play", HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
                 Margin = new Thickness(0, 0, 8, 8)
@@ -100,8 +100,8 @@ namespace MusicDesktop
             caption.Margin = new Thickness(2, 3, 2, 2);
             sp.Children.Add(caption);
             card.Content = sp;
-            card.MouseEnter += (s, e) => { art.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.82, TimeSpan.FromMilliseconds(150))); };
-            card.MouseLeave += (s, e) => { art.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(180))); };
+            if (SystemParameters.ClientAreaAnimation) card.MouseEnter += (s, e) => { art.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.82, TimeSpan.FromMilliseconds(150))); };
+            if (SystemParameters.ClientAreaAnimation) card.MouseLeave += (s, e) => { art.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(180))); };
             card.Click += (s, e) => Navigate(o.Id);
             card.ContextMenu = BuildCollectionMenu(o);
             return card;

@@ -105,7 +105,25 @@ namespace MusicDesktop
 
         static Style ParseStyle(string xaml)
         {
-            return (Style)System.Windows.Markup.XamlReader.Parse(xaml);
+            Style style = (Style)System.Windows.Markup.XamlReader.Parse(xaml);
+            // Animate the template interior so the pointer hit area stays fixed.
+            style.Setters.Add(new EventSetter(UIElement.PreviewMouseLeftButtonDownEvent, new MouseButtonEventHandler((s,e) => Press(s, true))));
+            style.Setters.Add(new EventSetter(UIElement.PreviewMouseLeftButtonUpEvent, new MouseButtonEventHandler((s,e) => Press(s, false))));
+            style.Setters.Add(new EventSetter(UIElement.LostMouseCaptureEvent, new MouseEventHandler((s,e) => Press(s, false))));
+            style.Setters.Add(new EventSetter(UIElement.PreviewKeyDownEvent, new KeyEventHandler((s,e) => { if (e.Key == Key.Space && !e.IsRepeat) Press(s,true); })));
+            style.Setters.Add(new EventSetter(UIElement.PreviewKeyUpEvent, new KeyEventHandler((s,e) => { if (e.Key == Key.Space) Press(s,false); })));
+            style.Setters.Add(new EventSetter(UIElement.LostKeyboardFocusEvent, new KeyboardFocusChangedEventHandler((s,e) => Press(s,false))));
+            return style;
+        }
+
+        static void Press(object sender, bool down)
+        {
+            Button b = sender as Button;
+            if (b == null || b.Template == null || !SystemParameters.ClientAreaAnimation) return;
+            Border surface = b.Template.FindName("bd",b) as Border;
+            if (surface == null || (!down && !(surface.RenderTransform is ScaleTransform))) return;
+            double amount = b.ActualWidth > 110 ? 0.988 : 0.94;
+            AnimateScale(surface, down ? amount : 1, down ? 65 : 150);
         }
 
         public static void InitStyles()
@@ -113,7 +131,7 @@ namespace MusicDesktop
             if (FlatButton != null) return;
             FlatButton = ParseStyle(@"
 <Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>
-  <Setter Property='Focusable' Value='False'/>
+  <Setter Property='Focusable' Value='True'/>
   <Setter Property='Cursor' Value='Hand'/>
   <Setter Property='Background' Value='Transparent'/>
   <Setter Property='BorderThickness' Value='0'/>
@@ -144,7 +162,7 @@ namespace MusicDesktop
         {
             CardButton = ParseStyle(@"
 <Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>
-  <Setter Property='Focusable' Value='False'/>
+  <Setter Property='Focusable' Value='True'/>
   <Setter Property='Cursor' Value='Hand'/>
   <Setter Property='Background' Value='Transparent'/>
   <Setter Property='BorderThickness' Value='0'/>
@@ -171,7 +189,7 @@ namespace MusicDesktop
         {
             NavButton = ParseStyle(@"
 <Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>
-  <Setter Property='Focusable' Value='False'/>
+  <Setter Property='Focusable' Value='True'/>
   <Setter Property='Cursor' Value='Hand'/>
   <Setter Property='Background' Value='Transparent'/>
   <Setter Property='BorderThickness' Value='0'/>
@@ -197,7 +215,7 @@ namespace MusicDesktop
         {
             PrimaryButton = ParseStyle(@"
 <Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>
-  <Setter Property='Focusable' Value='False'/>
+  <Setter Property='Focusable' Value='True'/>
   <Setter Property='Cursor' Value='Hand'/>
   <Setter Property='Background' Value='#1ED760'/>
   <Setter Property='Foreground' Value='#000000'/>
@@ -225,7 +243,7 @@ namespace MusicDesktop
         {
             OutlinePill = ParseStyle(@"
 <Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>
-  <Setter Property='Focusable' Value='False'/>
+  <Setter Property='Focusable' Value='True'/>
   <Setter Property='Cursor' Value='Hand'/>
   <Setter Property='Background' Value='Transparent'/>
   <Setter Property='Foreground' Value='#FFFFFF'/>
@@ -249,7 +267,7 @@ namespace MusicDesktop
 
             ChipButton = ParseStyle(@"
 <Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>
-  <Setter Property='Focusable' Value='False'/>
+  <Setter Property='Focusable' Value='True'/>
   <Setter Property='Cursor' Value='Hand'/>
   <Setter Property='Background' Value='#242424'/>
   <Setter Property='Foreground' Value='#FFFFFF'/>
@@ -272,7 +290,7 @@ namespace MusicDesktop
 
             IconCircleButton = ParseStyle(@"
 <Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>
-  <Setter Property='Focusable' Value='False'/>
+  <Setter Property='Focusable' Value='True'/>
   <Setter Property='Cursor' Value='Hand'/>
   <Setter Property='Background' Value='Transparent'/>
   <Setter Property='BorderThickness' Value='0'/>
@@ -294,7 +312,7 @@ namespace MusicDesktop
 </Style>");
             PlayCircleButton = ParseStyle(@"
 <Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Button'>
-  <Setter Property='Focusable' Value='False'/>
+  <Setter Property='Focusable' Value='True'/>
   <Setter Property='Cursor' Value='Hand'/>
   <Setter Property='BorderThickness' Value='0'/>
   <Setter Property='Padding' Value='0'/>
@@ -319,6 +337,7 @@ namespace MusicDesktop
         {
             InitStyles();
             Button b = new Button { Style = FlatButton, Width = size + 18, Height = size + 18, ToolTip = tip, Content = Icon(icon, size, brush ?? Muted, thickness) };
+            if (!string.IsNullOrWhiteSpace(tip)) System.Windows.Automation.AutomationProperties.SetName(b, tip);
             b.Click += (s, e) => { if (click != null) click(); };
             b.MouseEnter += (s, e) => { if (brush == null) SetIconBrush(b, TextBrush); };
             b.MouseLeave += (s, e) => { if (brush == null) SetIconBrush(b, Muted); };
@@ -345,6 +364,7 @@ namespace MusicDesktop
             InitStyles();
             Button b = new Button { Style = style ?? FlatButton, Content = content, ToolTip = tip, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
             if (bg != null) b.Background = bg;
+            if (!string.IsNullOrWhiteSpace(tip)) System.Windows.Automation.AutomationProperties.SetName(b, tip);
             b.Click += (s, e) => { if (click != null) click(); };
             return b;
         }
@@ -573,7 +593,7 @@ namespace MusicDesktop
         public static void FadeIn(FrameworkElement el, double offsetY = 10, int ms = 220, bool animate = true)
         {
             if (el == null) return;
-            if (!animate) { el.Opacity = 1; return; }
+            if (!animate || !SystemParameters.ClientAreaAnimation) { el.Opacity = 1; return; }
             el.Opacity = 0;
             TranslateTransform tt = new TranslateTransform(0, offsetY);
             el.RenderTransform = tt;
@@ -601,7 +621,8 @@ namespace MusicDesktop
         public static void AnimateScale(UIElement el, double to, int ms = 140)
         {
             if (el == null) return;
-            if (el.RenderTransform == null || el.RenderTransform == Transform.Identity) el.RenderTransformOrigin = new Point(0.5, 0.5);
+            if (!SystemParameters.ClientAreaAnimation) return;
+            el.RenderTransformOrigin = new Point(0.5, 0.5);
             ScaleTransform st = el.RenderTransform as ScaleTransform;
             if (st == null) { st = new ScaleTransform(1, 1); el.RenderTransform = st; }
             DoubleAnimation a = new DoubleAnimation(to, TimeSpan.FromMilliseconds(ms)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
@@ -628,7 +649,7 @@ namespace MusicDesktop
 
         public static Slider MakeSlider(double min, double max, double smallChange)
         {
-            Slider s = new Slider { Minimum = min, Maximum = max, SmallChange = smallChange, LargeChange = (max - min) / 10, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center, Focusable = false };
+            Slider s = new Slider { Minimum = min, Maximum = max, SmallChange = smallChange, LargeChange = (max - min) / 10, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center, Focusable = true };
             s.Template = (ControlTemplate)System.Windows.Markup.XamlReader.Parse(@"
 <ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Slider'>
   <Grid Background='Transparent' VerticalAlignment='Center' Height='18'>

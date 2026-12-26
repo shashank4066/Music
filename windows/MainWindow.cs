@@ -693,8 +693,8 @@ namespace MusicDesktop
                 if (ModalLayer.Visibility == Visibility.Visible) { CloseModal(); e.Handled = true; return; }
                 if (panel != "") { panel = ""; UpdateRightPanel(); UpdatePlayerBar(); e.Handled = true; return; }
             }
-            if (typing) return;
-            if (key == Key.Space) { TogglePlay(); e.Handled = true; }
+            if (typing || (key == Key.Space && Keyboard.FocusedElement is Button)) return;
+            if (key == Key.Space) { if (!e.IsRepeat) TogglePlay(); e.Handled = true; }
             else if (key == Key.MediaPlayPause) { TogglePlay(); e.Handled = true; }
             else if (key == Key.MediaNextTrack) { Next(false); e.Handled = true; }
             else if (key == Key.MediaPreviousTrack) { Previous(); e.Handled = true; }
@@ -1471,6 +1471,7 @@ namespace MusicDesktop
             bool liked = s.likes.Contains(t.id);
             BarHeart.Content = Theme.Icon("heart", 19, liked ? Theme.Green : Theme.Muted, 2, liked);
             BarHeart.ToolTip = liked ? "Remove from Liked Songs" : "Add to Liked Songs";
+            System.Windows.Automation.AutomationProperties.SetName(BarHeart, BarHeart.ToolTip.ToString());
 
             bool playing = Engine != null && Engine.IsPlaying;
             string playIcon = playing ? "pause" : "play";
@@ -1479,12 +1480,16 @@ namespace MusicDesktop
                 BarPlay.Tag = playIcon;
                 BarPlay.Content = Theme.Icon(playIcon, 19, Theme.Black, 2, true);
                 BarPlay.ToolTip = playing ? "Pause" : "Play";
+                System.Windows.Automation.AutomationProperties.SetName(BarPlay, BarPlay.ToolTip.ToString());
             }
 
+            BarShuffle.ToolTip = s.shuffle ? "Shuffle on" : "Shuffle off";
             SetIconColor(BarShuffle, s.shuffle ? Theme.Green : Theme.Muted);
             SetIconColor(BarRepeat, s.repeat > 0 ? Theme.Green : Theme.Muted);
             if (!Equals(BarRepeat.Tag, s.repeat)) { BarRepeat.Tag = s.repeat; BarRepeat.Content = Theme.Icon(s.repeat == 2 ? "repeat-1" : "repeat", 18, s.repeat > 0 ? Theme.Green : Theme.Muted, 2); }
             BarRepeat.ToolTip = s.repeat == 0 ? "Repeat off" : s.repeat == 1 ? "Repeat all" : "Repeat one";
+            System.Windows.Automation.AutomationProperties.SetName(BarRepeat, BarRepeat.ToolTip.ToString());
+            System.Windows.Automation.AutomationProperties.SetName(BarShuffle, BarShuffle.ToolTip.ToString());
             SetIconColor(BarNow, panel == "now" ? Theme.Green : Theme.Muted);
             SetIconColor(BarQueue, panel == "queue" ? Theme.Green : Theme.Muted);
 
@@ -1515,6 +1520,7 @@ namespace MusicDesktop
                 BarMute.Content = Theme.Icon(icon, 19, v <= 0.001 ? Theme.Green : Theme.Muted, 2);
             }
             BarMute.ToolTip = v <= 0.001 ? "Unmute" : "Mute";
+            System.Windows.Automation.AutomationProperties.SetName(BarMute, BarMute.ToolTip.ToString());
         }
 
         void ToggleMute()
@@ -1809,6 +1815,11 @@ namespace MusicDesktop
             ModalCard.MaxWidth = maxWidth;
             ModalCard.Child = content;
             ModalLayer.Visibility = Visibility.Visible;
+            if (!SystemParameters.ClientAreaAnimation) {
+                ModalCard.BeginAnimation(UIElement.OpacityProperty, null);
+                ModalCard.Opacity = 1; ModalCard.RenderTransform = Transform.Identity;
+                return;
+            }
             ModalCard.Opacity = 0;
             ModalCard.RenderTransform = new TranslateTransform(0, 16);
             ModalCard.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)));
