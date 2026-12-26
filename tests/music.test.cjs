@@ -117,7 +117,7 @@ test('A cold service worker caches the complete app and serves it without a netw
   assert.equal((await read('api/youtube/../../secrets')).status,403);
   assert.equal((await read('api/other')).status,403);
   assert.equal((await read('sans.woff2',{Range:'bytes=12-20'})).status,206);
-  assert.equal(source('sw.js').includes("prefix+'2.3.0'"),true);
+  assert.equal(source('sw.js').includes("prefix+'2.3.1'"),true);
 });
 
 test('iTunes helpers normalize preview clips and search URLs',()=>{
@@ -393,7 +393,7 @@ test('shareBase falls back to lofimusic.in for local/native hosts and preserves 
   const html=source('index.html');
   assert.ok(html.includes('<link rel="canonical" href="https://lofimusic.in/">'));
   assert.ok(html.includes('<meta property="og:url" content="https://lofimusic.in/">'));
-  assert.ok(source('sw.js').includes("prefix+'2.3.0'"));
+  assert.ok(source('sw.js').includes("prefix+'2.3.1'"));
 });
 
 test('Mobile background interruptions resume online songs from the saved spot',()=>{
@@ -540,4 +540,23 @@ test('installed players hide both install actions, normal tabs keep them',()=>{
     assert.equal(ctx.canInstall(),expected);
   }
   assert.match(app,/canInstall\(\)\?.*Install App/);assert.match(app,/canInstall\(\)\?option\('install'/);
+});
+
+test('queue boundaries disable impossible moves without disabling valid actions',()=>{
+  const app=source('app.js');
+  const ctx={state:{queue:['a','b','c']},btn:action=>'<button data-do="'+action+'"></button>'};
+  vm.runInNewContext(app.slice(app.indexOf('function moveButton'),app.indexOf('function row(')),ctx);
+  assert.match(ctx.moveButton('up',0),/ disabled /);
+  assert.match(ctx.moveButton('down',2),/ disabled /);
+  for(const dir of ['up','down'])assert.doesNotMatch(ctx.moveButton(dir,1),/ disabled /);
+});
+
+test('pause and resume keep existing cover, queue and slider nodes',()=>{
+  const app=source('app.js'),button={title:'Play',classList:{contains:()=>false},closest:()=>null,setAttribute(k,v){this[k]=v}};
+  let paused=false;
+  const ctx={state:{id:'a'},isPaused:()=>paused,svg:icon=>icon,tick(){},
+    document:{querySelectorAll:()=>[button]},$:id=>id==='player'?{dataset:{songId:'a'}}:{querySelector:()=>null}};
+  vm.runInNewContext(app.slice(app.indexOf('function syncPlaying()'),app.indexOf('function handlePlay()')),ctx);
+  ctx.syncPlaying();assert.equal(button['aria-label'],'Pause');assert.equal(button.innerHTML,'pause');
+  paused=true;ctx.syncPlaying();assert.equal(button['aria-label'],'Play');assert.equal(button.innerHTML,'play');
 });
