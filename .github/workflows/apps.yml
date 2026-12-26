@@ -36,10 +36,10 @@ jobs:
           Add-Type -AssemblyName System.Web.Extensions
           [void][Reflection.Assembly]::LoadFrom((Resolve-Path build/windows/Music.exe).Path)
           [MusicDesktop.MusicApp]::Load()
-          $home = [MusicDesktop.CatalogService]::Home()
-          if (!$home.Lead -or !$home.Shelves.Count) { throw "Missing home songs" }
-          $next = [MusicDesktop.CatalogService]::Suggestions($home.Lead)
-          if (!$next.Count -or $next -contains $home.Lead.id) { throw "Invalid autoplay suggestions" }
+          $musicHome = [MusicDesktop.CatalogService]::Home()
+          if (!$musicHome.Lead -or !$musicHome.Shelves.Count) { throw "Missing home songs" }
+          $next = [MusicDesktop.CatalogService]::Suggestions($musicHome.Lead)
+          if (!$next.Count -or $next -contains $musicHome.Lead.id) { throw "Invalid autoplay suggestions" }
       - name: Name the portable zip
         shell: powershell
         run: |
