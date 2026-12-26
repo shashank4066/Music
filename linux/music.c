@@ -442,6 +442,7 @@ static void next_file(GtkButton *button, gpointer data) {
 
 static GtkWidget *add_button(GtkWidget *bar, const char *label, GCallback clicked, LocalPlayer *p) {
   GtkWidget *b = gtk_button_new_with_label(label);
+  gtk_style_context_add_class(gtk_widget_get_style_context(b), "music-control");
   g_signal_connect(b, "clicked", clicked, p);
   gtk_box_pack_start(GTK_BOX(bar), b, FALSE, FALSE, 0);
   return b;
@@ -511,12 +512,15 @@ static GtkWidget *local_view(LocalPlayer *p) {
   GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
   add_button(bar, "Previous", G_CALLBACK(prev_file), p);
   p->toggle = add_button(bar, "Play", G_CALLBACK(toggle_file), p);
+  gtk_style_context_add_class(gtk_widget_get_style_context(p->toggle), "music-play");
   add_button(bar, "Next", G_CALLBACK(next_file), p);
   p->position = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 100, 0.1);
+  gtk_widget_set_tooltip_text(p->position, "Seek");
   gtk_scale_set_draw_value(GTK_SCALE(p->position), FALSE);
   g_signal_connect(p->position, "change-value", G_CALLBACK(seek_file), p);
   gtk_box_pack_start(GTK_BOX(bar), p->position, TRUE, TRUE, 0);
   p->clock = gtk_label_new("0:00 / 0:00");
+  gtk_label_set_width_chars(GTK_LABEL(p->clock), 13);
   gtk_container_add(GTK_CONTAINER(bar), p->clock);
   GtkWidget *volume = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 1, 0.01);
   gtk_scale_set_draw_value(GTK_SCALE(volume), FALSE);
@@ -609,6 +613,21 @@ int main(int argc, char **argv) {
   gtk_init(&argc, &argv);
   gst_init(&argc, &argv);
   g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", TRUE, NULL);
+  GtkCssProvider *theme = gtk_css_provider_new();
+  gtk_css_provider_load_from_data(theme,
+    "button.music-control { background-image:none; background-color:#29292e; color:#f3f3f6;"
+    " min-height:36px; min-width:64px; padding:0 14px; border:1px solid #404046;"
+    " border-radius:20px; box-shadow:none; text-shadow:none; transition:background-color 140ms ease-out; }"
+    "button.music-control:hover { background-color:#3c3c43; }"
+    "button.music-control:active { background-color:#19191d; }"
+    "button.music-control:focus { outline:2px solid #a1edba; outline-offset:2px; }"
+    "button.music-play { background-color:#1ed760; color:#06150b; border-color:transparent; font-weight:bold; }"
+    "button.music-play:hover { background-color:#48ea80; }"
+    "button.music-play:active { background-color:#17ae50; }"
+    "scale highlight { background-color:#1ed760; }", -1, NULL);
+  gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(theme),
+    GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  g_object_unref(theme);
   g_set_prgname("Music");
   g_set_application_name("Music");
   copy_docs("docs");

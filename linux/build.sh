@@ -5,7 +5,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="${1:-$root/build/linux}"
-version="2.3.0.${GITHUB_RUN_NUMBER:-0}"
+version="2.3.1.${GITHUB_RUN_NUMBER:-0}"
 
 if pkg-config --exists webkit2gtk-4.1; then
   webkit="webkit2gtk-4.1"; deb_dep="libwebkit2gtk-4.1-0"
