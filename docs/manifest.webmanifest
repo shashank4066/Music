@@ -1,6 +1,6 @@
 {
- "name": "Music",
- "short_name": "Music",
+ "name": "Lofi Music",
+ "short_name": "Lofi Music",
  "description": "An ad-free music player with offline listening and personal mixes.",
  "id": "./",
  "start_url": "./",

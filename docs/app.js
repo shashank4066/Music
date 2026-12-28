@@ -129,7 +129,7 @@ function describe(o){
   if(o.id==='files')return o.ids.length+' files';
   if(o.kind==='Artist')return 'Artist';
   if(o.kind==='Album')return 'Album • '+o.artist;
-  if(o.kind==='Playlist')return 'Playlist • '+(o.editable?'You':'Music');
+  if(o.kind==='Playlist')return 'Playlist • '+(o.editable?'You':'Lofi Music');
   return o.artist||o.kind;
 }
 // Fetch large artwork only on surfaces where a thumbnail would be upscaled.
@@ -220,7 +220,7 @@ const standalone=matchMedia('(display-mode: standalone), (display-mode: minimal-
 let installed=false,webUpdate=null;
 function canInstall(){return !nativePlayer&&!installed&&!standalone.matches&&!navigator.standalone}
 function top(){
-  $('top').innerHTML=`<div class="brand"><button data-do="home">${logo}Music</button>${btn('back','chevron-left','Go back','',24)}${btn('forward','chevron-right','Go forward','',24)}</div>
+  $('top').innerHTML=`<div class="brand"><button data-do="home">${logo}Lofi Music</button>${btn('back','chevron-left','Go back','',24)}${btn('forward','chevron-right','Go forward','',24)}</div>
     <div class="find">${btn('home','house','Home','homebtn',25,route()==='home')}<label class="searchbox">${svg('search',25)}<input id="query" value="${h(search)}" autocomplete="off" placeholder="What do you want to play?" aria-label="Search music">${btn('browse','panels-top-left','Browse','',23)}</label></div>
     <div class="tools">${canInstall()?`<button class="install" data-do="install">${svg('circle-arrow-down',17)}Install App</button>`:''}${btn('open:history','history','Listening history','',20)}${btn('settings','settings','Settings')}</div>`;
   $('mobile').innerHTML=[['home','house','Home'],['browse','search','Search'],['open:library','library-big','Your Library'],['create','plus','Create']].map(([a,icon,name],i)=>{
@@ -282,12 +282,7 @@ function home(ranked=recs()){
     ${btn('settings','settings','Settings','mobileprefs')}</section>`:btn('settings','settings','Settings');
   const shortcuts=values([...state.custom.map(p=>p.id),'liked','p1','p2','p0','p4','p6','p10','p9'])
     .filter(id=>!state.omitted.includes(id)&&item(id)).slice(0,8);
-  const release='https://github.com/shashank4066/Music/releases/download/apps-latest/';
-  const downloads=nativePlayer?'':`<nav class="downloads" aria-label="Download Music">
-    <a href="${release}Music-Android.apk" download>${svg('circle-arrow-down',17)}Android APK <small>Debug</small></a>
-    <a href="${release}Music-Windows-x64.zip" download>${svg('circle-arrow-down',17)}Windows x64 ZIP</a>
-  </nav>`;
-  return banner+downloads+shelf('Picked for you',discover,'picks')+
+  return banner+shelf('Picked for you',discover,'picks')+
     shelf('Because you played '+(lead?.name||''),related,'because')+
     shelf('Recently played',history.slice(1,9),'recents')+
     '<div class="quick">'+shortcuts.map(id=>tile(item(id))).join('')+'</div>'+
@@ -514,7 +509,7 @@ async function saveYTLink(videoId){
 }
 function ytSettings(){
   const hasKey=ytHasUserKey();
-  modal('Online search & playback',`<p>Songs play through the official embedded player, with its ads kept intact. <b>Searching needs no API key:</b> Music looks up matching songs through public search mirrors and plays them in the official player. No streams are extracted, proxied or downloaded.</p>
+  modal('Online search & playback',`<p>Songs play through the official embedded player, with its ads kept intact. <b>Searching needs no API key:</b> Lofi Music looks up matching songs through public search mirrors and plays them in the official player. No streams are extracted, proxied or downloaded.</p>
     <div class="dialogactions">${hasKey?`<p class="connected">${svg('circle-check',18)} Official search is ready</p>${option('ytclear','x','Remove API key')}`:`<p class="note">Using free keyless search. Public mirrors are run by volunteers, so search can occasionally be slow or unavailable — pasting a video link always works${ytServer?', and this server searches for you':''}.</p>`}${ytServer&&hasKey?'<p class="note">This server can also search for you. Playback still uses the official embedded player.</p>':''}</div>
     <p><b>Optional:</b> add your own free search API key for faster official search (about 100 searches per day on the free quota). It is stored only in this browser and is never required.</p>
     <div class="steps">
@@ -524,7 +519,7 @@ function ytSettings(){
       <p><b>4.</b> Paste the key here and save.</p>
     </div>
     <form id="ytkeyform"><input id="ytkey" aria-label="Search API key" placeholder="Optional: search API key" value="${h(state.ytApiKey||'')}" autocomplete="off" spellcheck="false"><button class="primary">Save</button></form>
-    <div class="dialogactions"><p class="note">Pasted video links work with or without a key. Online playback needs an internet connection. Phone browsers pause online songs when the browser is in the background or the screen locks; Music resumes from the same spot when you come back.</p></div>`);
+    <div class="dialogactions"><p class="note">Pasted video links work with or without a key. Online playback needs an internet connection. Phone browsers pause online songs when the browser is in the background or the screen locks; Lofi Music resumes from the same spot when you come back.</p></div>`);
   $('ytkeyform').onsubmit=e=>{
     e.preventDefault();state.ytApiKey=$('ytkey').value.trim();save();
     ytState={key:'',status:'idle',results:[]};ytCache.clear();syncTracks();
@@ -549,7 +544,7 @@ function detail(o){
   const more=o.editable?btn('edit:'+o.id,'pencil','Edit playlist')+btn('addsongs:'+o.id,'list-plus','Add songs'):
     files?btn('import','upload','Import audio'):youtube?btn('ytadd','plus','Add a song'):liked||history?'':artist?`<button class="outline" data-do="save:${o.id}">${state.saved.includes(o.id)?'Following':'Follow'}</button>`:btn('save:'+o.id,state.saved.includes(o.id)?'circle-check':'circle-plus','Save to Your Library',state.saved.includes(o.id)?'green':'',30);
   const count=ids.length;
-  const by=o.artist||(o.editable||liked||files||history||youtube?'You':'Music');
+  const by=o.artist||(o.editable||liked||files||history||youtube?'You':'Lofi Music');
   const artistAlbums=artist?albums.filter(a=>a.artistId===o.id).map(a=>a.id):[];
   const also=artist?shelf('Albums',artistAlbums,'album'):o.kind==='Album'?shelf('More like this',recs(track(ids[0])).slice(0,8),'similar'):o.editable&&count?shelf('Recommended',recs(track(ids[0])).filter(id=>!ids.includes(id)).slice(0,8),'additions'):'';
   const duration=ids.reduce((n,id)=>n+(track(id).duration||0),0);
@@ -1139,7 +1134,7 @@ function showEqualizer(){
     bands.map((freq,i)=>'<label class="eqrow"><span>'+freq+' Hz</span><input aria-label="'+freq+' Hz" data-band="'+i+'" type="range" min="-12" max="12" value="'+state.equalizer[i]+'" style="--pct:'+((state.equalizer[i]+12)/24*100)+'%"><span>'+state.equalizer[i]+' dB</span></label>').join(''));
 }
 function makePrompt(){
-  modal('Prompted playlist','<p>Describe the music you want. Music looks for artists, genres, moods and tempos in your library.</p><form id="promptform"><textarea maxlength="180" id="prompt" required aria-label="Describe your mix" placeholder="Chill electronic music for a night drive"></textarea><button class="primary">Make playlist</button></form>');
+  modal('Prompted playlist','<p>Describe the music you want. Lofi Music looks for artists, genres, moods and tempos in your library.</p><form id="promptform"><textarea maxlength="180" id="prompt" required aria-label="Describe your mix" placeholder="Chill electronic music for a night drive"></textarea><button class="primary">Make playlist</button></form>');
   $('prompt').focus();
   $('promptform').onsubmit=e=>{
     e.preventDefault();const input=$('prompt').value.trim();if(!input)return;
@@ -1160,7 +1155,7 @@ function settings(){
     option('equalizer','sliders-horizontal','Equalizer')+option('stats','history','Your listening stats')+
     option('ytsettings','play','Online search & playback · '+(ytHasUserKey()?'Official API key':ytServer?'Server search':'Free search (no key)'))+
     option('resetprefs','rotate-ccw','Restore hidden songs and tiles')+
-    (canInstall()?option('install','circle-arrow-down','Install Music'):'')+
+    (canInstall()?option('install','circle-arrow-down','Install App'):'')+
     (!nativePlayer&&'serviceWorker' in navigator?option('checkupdate','rotate-ccw',webUpdate?'Update and restart':'Check for updates'):'')+
     (location.hostname==='music.invalid'?option('androidupdate','rotate-ccw','Check for updates'):'')+option('keys','keyboard','Keyboard shortcuts')+
     '<p>Your library and listening history stay on this device. Likes and plays help choose your recommendations.</p>');
@@ -1338,14 +1333,24 @@ async function act(spec,el){
         if(!reg)throw Error();
         await reg.update();
         if(reg.waiting)offerUpdate(reg.waiting);
-        else message(reg.installing?'Preparing update…':'Music is up to date.');
+        else message(reg.installing?'Preparing update…':'Lofi Music is up to date.');
       }catch{message('Could not check for updates. Try again when online.')}
       break;
     case 'applyupdate':applyUpdate();break;
-    case 'install':
+    case 'install':{
       if(!canInstall())break;
-      if(installPrompt){installPrompt.prompt();installPrompt=null}
-      else modal('Install Music','<h3>iPhone and iPad</h3><p>Open Music in Safari. Tap Share, then Add to Home Screen.</p><h3>Android and Windows</h3><p>Open the hosted app in Chrome or Edge and choose Install Music or Add to Home screen from the browser menu.</p><p>Already using a standalone app? You’re ready to listen.</p>');break;
+      const release='https://github.com/shashank4066/Music/releases/download/apps-latest/';
+      modal('Install Lofi Music',`<nav class="downloads" aria-label="Download Lofi Music">
+        <a href="${release}Music-Android.apk" download>${svg('circle-arrow-down',22)}<span>Android<small>APK · Android 8.0+ · Debug build</small></span></a>
+        <a href="${release}Music-Windows-x64.zip" download>${svg('circle-arrow-down',22)}<span>Windows<small>ZIP · 64-bit · Extract and run Music.exe</small></span></a>
+      </nav>
+      ${installPrompt?option('installweb','circle-arrow-down','Install web app'):'<p>To install the web app, choose Install or Add to Home Screen in your browser menu.</p>'}
+      <p>On iPhone or iPad, open Safari and tap Share → Add to Home Screen.</p>`);
+      break;
+    }
+    case 'installweb':
+      if(canInstall()&&installPrompt){installPrompt.prompt();installPrompt=null}
+      break;
     case 'keys':modal('Keyboard shortcuts','<p>Space　Play or pause</p><p>← / →　Seek 10 seconds</p><p>Shift + ← / →　Previous or next</p><p>M　Mute</p><p>Ctrl + K　Search</p><p>Escape　Close player or queue</p>');break;
   }
   save();
@@ -1506,7 +1511,7 @@ window.addEventListener('appinstalled',()=>{installed=true;installPrompt=null;to
 standalone.addEventListener?.('change',top);
 function offerUpdate(worker){
   webUpdate=worker;
-  if(!dialog.open)modal('Update available','<p>Restart Music to use the new version. This will interrupt playback.</p>'+option('applyupdate','rotate-ccw','Update and restart')+option('dismiss','x','Later'));
+  if(!dialog.open)modal('Update available','<p>Restart Lofi Music to use the new version. This will interrupt playback.</p>'+option('applyupdate','rotate-ccw','Update and restart')+option('dismiss','x','Later'));
   else message('Update available in Settings');
 }
 function applyUpdate(){if(webUpdate){persistPosition();save();webUpdate.postMessage('activate')}}

@@ -179,12 +179,13 @@ dialog form{text-align:right}
 :is(.cardlink,.spotlight,.hero,.coverStage,.bigwrap)>.art.photo.wide{aspect-ratio:16/9}
 .card:has(.wide) .hoverplay{left:17px;right:auto;top:calc(56.25cqw - 44px);width:36px;height:36px}
 .card:has(.wide) .hoverplay svg{width:20px}
-.downloads{display:flex;flex-wrap:wrap;gap:8px;margin:-8px 0 22px}
-.downloads a{display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:24px;border:1px solid #ffffff38;background:#141414a6;color:white;text-decoration:none;font-size:13px;font-weight:700;padding:0 14px;min-height:40px}
-.downloads svg{color:var(--green)}
-.downloads small{color:#ccc;font-weight:500}
-.downloads a:is(:hover,:focus-visible){border-color:var(--green);background:#222}
-@container(max-width:450px){.downloads a{flex:1 0 auto;font-size:12px;gap:4px;padding:0 8px}}
+.downloads{display:grid;gap:10px;margin-bottom:16px}
+.downloads a{display:flex;align-items:center;gap:13px;border-radius:12px;background:#ffffff0b;border:1px solid #ffffff20;color:white;text-decoration:none;font-weight:720;padding:14px}
+.downloads svg{color:var(--green);flex:none}
+.downloads small{display:block;margin-top:4px;color:#ccc;font-size:13px;font-weight:450;line-height:1.4}
+.downloads a:is(:hover,:focus-visible){border-color:var(--green);background:#ffffff12}
+@media(min-width:761px) and (max-width:1080px){.brand button:first-child{font-size:21px;gap:5px;margin-right:0}.brand{gap:0}}
+
 .ytsong{grid-template-columns:minmax(0,1.5fr) 38px 34px 34px}
 /* The embedded player keeps playing while hidden: audio-only moves it off screen without display:none. */
 #ytbox{position:fixed;left:12px;bottom:92px;width:224px;height:126px;z-index:5;border-radius:8px;overflow:hidden;background:#000;box-shadow:0 10px 30px #000c}
