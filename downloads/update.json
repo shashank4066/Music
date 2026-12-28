@@ -1,9 +1,9 @@
 {
-  "build": 21,
+  "build": 22,
   "hashes": {
-    "Music-Linux-x64.tar.gz": "8e301243cf2f0fc84323c9dce8162f57e27fab30946283629b4f7240583c91aa",
-    "Music-Windows-x64.zip": "a900e490b6dc76b4657e14d34a6a99dbf28e8582335bc561e08446799c9f57c3",
-    "Music-Linux-amd64.deb": "451eb72fd2bd01e829175ea6fef729f178f03b56c68bc7798a09ff8f4ef53d4a",
-    "Music-Android.apk": "aa8ae8757eec8f96b1f7910fb053fc074f2283290a4287c76433868b20703f8e"
+    "Music-Linux-x64.tar.gz": "0927f32f65da8f3d958377008dca2f3cb1872c768f54e11f61dd0bd72aa5a669",
+    "Music-Windows-x64.zip": "7fcc4f86fbeeabbf68b856a70027706f7091e5649a58afbe59ac48747965d798",
+    "Music-Linux-amd64.deb": "d8a625f79fa933448d26ba51ef7bd767f56067a2b8163ed41f14d9c0306adebd",
+    "Music-Android.apk": "372b7c38eba07d0256e6f27b05ce2303e402f0ac80869d1ced9ad390f5637dc8"
   }
 }
