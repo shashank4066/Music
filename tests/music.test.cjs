@@ -117,7 +117,7 @@ test('A cold service worker caches the complete app and serves it without a netw
   assert.equal((await read('api/youtube/../../secrets')).status,403);
   assert.equal((await read('api/other')).status,403);
   assert.equal((await read('sans.woff2',{Range:'bytes=12-20'})).status,206);
-  assert.equal(source('sw.js').includes("prefix+'2.4.0'"),true);
+  assert.equal(source('sw.js').includes("prefix+'2.4.1'"),true);
 });
 
 test('iTunes helpers normalize preview clips and search URLs',()=>{
@@ -393,7 +393,7 @@ test('shareBase falls back to lofimusic.in for local/native hosts and preserves 
   const html=source('index.html');
   assert.ok(html.includes('<link rel="canonical" href="https://lofimusic.in/">'));
   assert.ok(html.includes('<meta property="og:url" content="https://lofimusic.in/">'));
-  assert.ok(source('sw.js').includes("prefix+'2.4.0'"));
+  assert.ok(source('sw.js').includes("prefix+'2.4.1'"));
 });
 
 test('Mobile background interruptions resume online songs from the saved spot',()=>{
@@ -611,4 +611,24 @@ test('Mood queues omit hidden tracks and stay in the selected mix across shuffle
       assert.ok(ctx.stopped);state.auto=true;
     }
   }
+});
+
+test('Only active playback sends a presence ID, and pauses remove it',async()=>{
+  const app=source('app.js'),calls=[],listeners={};
+  let poll,mode=2;
+  const ctx={location:{origin:'https://lofimusic.in'},crypto,AbortController,setTimeout,clearTimeout,
+    setInterval:fn=>poll=fn,window:{addEventListener:(name,fn)=>listeners[name]=fn},
+    document:{hidden:false,querySelectorAll:()=>[],addEventListener(){}},
+    ytReady:true,ytActive:true,ytPaused:false,ytPlayer:{getPlayerState:()=>mode},
+    readJSON:()=>null,writeJSON(){},fetch:async(url,options)=>{calls.push(options);return Response.json({count:3})}};
+  vm.runInNewContext(app.slice(app.indexOf('const presenceURL='),app.indexOf('async function boot()'))+'monitorListeners()',ctx);
+  assert.equal(calls[0].method,'GET');assert.equal(calls[0].body,undefined);
+  mode=3;await poll();assert.equal(calls.length,1);
+  mode=1;await poll();assert.match(calls[1].body,/^[a-f0-9]{32}:[a-f0-9]{32}:1$/);
+  assert.equal(calls[1].credentials,'omit');assert.equal(calls[1].referrerPolicy,'no-referrer');
+  mode=2;await poll();assert.equal(calls[2].body,calls[1].body.slice(0,-1)+'0');
+  await poll();assert.equal(calls.length,3);
+  assert.match(ctx.listenerBadge(),/strong>3</);
+  ctx.fetch=async()=>{throw Error('offline')};mode=1;await poll();
+  assert.match(ctx.listenerBadge(),/hidden/);
 });
