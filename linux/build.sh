@@ -66,7 +66,7 @@ install -m 644 "$root/docs/icon192.png" "$deb/usr/share/icons/hicolor/192x192/ap
 cat > "$deb/usr/share/applications/music.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
-Name=Music
+Name=Lofi Music
 Comment=Play real songs through the official embedded player and your own files
 Exec=/usr/bin/music
 Icon=music

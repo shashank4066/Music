@@ -573,18 +573,18 @@ static void checked(GObject *proc, GAsyncResult *res, gpointer manual) {
   if (ok && output && g_str_has_suffix(output, "installed")) {
     g_free(output);
     execl(executable, executable, (char *)NULL);
-    gtk_button_set_label(GTK_BUTTON(update_button), "Restart Music to finish");
+    gtk_button_set_label(GTK_BUTTON(update_button), "Restart Lofi Music to finish");
     return;
   }
   gboolean available = ok && output && g_regex_match_simple("^[0-9]+$", output, 0, 0);
   if (available || manual) {
     GtkWidget *dialog = gtk_message_dialog_new(GTK_WINDOW(gtk_widget_get_toplevel(update_button)),
         GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_NONE, "%s",
-        available ? "A new version of Music is available." :
-        ok ? "Music is up to date." : "Update failed. Check your connection, permissions and Python 3 installation.");
+        available ? "A new version of Lofi Music is available." :
+        ok ? "Lofi Music is up to date." : "Update failed. Check your connection, permissions and Python 3 installation.");
     if (available) {
       gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog),
-        "Build %s will restart Music. The local queue will close. A system password may be required.", output);
+        "Build %s will restart Lofi Music. The local queue will close. A system password may be required.", output);
       gtk_dialog_add_button(GTK_DIALOG(dialog), "Update and restart", GTK_RESPONSE_ACCEPT);
     }
     gtk_dialog_add_button(GTK_DIALOG(dialog), available ? "Later" : "Close", GTK_RESPONSE_CANCEL);
@@ -629,7 +629,7 @@ int main(int argc, char **argv) {
     GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
   g_object_unref(theme);
   g_set_prgname("Music");
-  g_set_application_name("Music");
+  g_set_application_name("Lofi Music");
   copy_docs("docs");
   if (!g_file_test(docs_dir, G_FILE_TEST_IS_DIR)) {
     g_printerr("Music: could not find the bundled docs folder (%s)\n", docs_dir);
@@ -658,7 +658,7 @@ int main(int argc, char **argv) {
   pthread_detach(thread);
 
   GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-  gtk_window_set_title(GTK_WINDOW(window), "Music");
+  gtk_window_set_title(GTK_WINDOW(window), "Lofi Music");
   gtk_window_set_default_size(GTK_WINDOW(window), 1320, 840);
   gtk_window_set_icon_name(GTK_WINDOW(window), "music");
   char icon[PATH_MAX];
@@ -683,7 +683,7 @@ int main(int argc, char **argv) {
   g_signal_connect(web, "decide-policy", G_CALLBACK(on_decide_policy), window);
   g_signal_connect(web, "create", G_CALLBACK(on_create), window);
   GtkWidget *stack = gtk_stack_new();
-  gtk_stack_add_titled(GTK_STACK(stack), GTK_WIDGET(web), "music", "Music");
+  gtk_stack_add_titled(GTK_STACK(stack), GTK_WIDGET(web), "music", "Lofi Music");
   gtk_stack_add_titled(GTK_STACK(stack), files, "files", "Local player");
   GtkWidget *header = gtk_header_bar_new();
   GtkWidget *tabs = gtk_stack_switcher_new();
