@@ -68,7 +68,7 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     checking=false;
                     if (isFinishing() || isDestroyed()) return;
-                    if (build<=activeBuild) { if (manual) notice("Music is up to date"); return; }
+                    if (build<=activeBuild) { if (manual) notice("Lofi Music is up to date"); return; }
                     new android.app.AlertDialog.Builder(this).setTitle("Player update available")
                         .setMessage("Update to player build "+build+" and restart playback? Your library stays on this device.")
                         .setNegativeButton("Later",null).setPositiveButton("Update and restart",(d,w)->applyUpdate(build,hash)).show();
