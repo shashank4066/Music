@@ -103,6 +103,12 @@ function message(text){
 function collection(id){
   if(!id)return null;
   const custom=state.custom.find(x=>x.id===id);if(custom)return {...custom,image:track(custom.ids[0])?.image||'',kind:'Playlist',editable:true};
+  if(id.startsWith('p-mood-')){
+    const mood=moodMixes.find(m=>m.id===id);
+    if(!mood)return null;
+    const ids=mood.ids.filter(key=>isSong(key)&&!state.hidden.includes(key));
+    return {...mood,ids,image:track(ids[0])?.image||mood.image};
+  }
   const mix=mixes.find(x=>x.id===id);if(mix)return mix;
   const dailyMix=daily.find(x=>x.id===id);
   if(dailyMix){
@@ -259,7 +265,13 @@ function diverse(ids,count=12,maxPerArtist=2){
 }
 function suggestions(t,count=6){
   const blocked=new Set([t.id,...state.queue,...state.recent.slice(0,10),...state.past.slice(0,6)]);
+  if(state.source?.startsWith('p-mood-'))return collection(state.source).ids.filter(id=>!blocked.has(id)).slice(0,count);
   return diverse(recs(t).filter(id=>!blocked.has(id)),count,1);
+}
+function moodPicker(){
+  const symbols=['sparkles','car','audio-lines','moon','headphones','heart'];
+  return `<section class="moods" aria-labelledby="mood-title"><div class="heading"><h2 id="mood-title">Moods & events</h2></div>
+    <div class="moodgrid">${moodMixes.map((mix,i)=>`<button data-do="open:${mix.id}" title="${h(mix.description)}">${svg(symbols[i],21)}${h(mix.name)}</button>`).join('')}</div></section>`;
 }
 function home(ranked=recs()){
   const visible=id=>isSong(id)&&!state.hidden.includes(id)&&!state.omitted.includes(id);
@@ -282,7 +294,7 @@ function home(ranked=recs()){
     ${btn('settings','settings','Settings','mobileprefs')}</section>`:btn('settings','settings','Settings');
   const shortcuts=values([...state.custom.map(p=>p.id),'liked','p1','p2','p0','p4','p6','p10','p9'])
     .filter(id=>!state.omitted.includes(id)&&item(id)).slice(0,8);
-  return banner+shelf('Picked for you',discover,'picks')+
+  return banner+moodPicker()+shelf('Picked for you',discover,'picks')+
     shelf('Because you played '+(lead?.name||''),related,'because')+
     shelf('Recently played',history.slice(1,9),'recents')+
     '<div class="quick">'+shortcuts.map(id=>tile(item(id))).join('')+'</div>'+
@@ -946,7 +958,16 @@ function next(natural=false){
     const ids=collection(state.source||'')?.ids||[state.id];startList(ids,null,state.source);return;
   }
   if((state.auto||!natural)&&now().type==='Music'){
-    const [id]=suggestions(now(),1);if(id){select(id,[],'radio');return}
+    if(state.source?.startsWith('p-mood-')){
+      const pool=collection(state.source).ids;
+      const choices=pool.filter(id=>id!==state.id);
+      if(choices.length){
+        const first=state.shuffle?shuffled(choices)[0]:choices[0];
+        startList(pool,first,state.source);return;
+      }
+    }else{
+      const [id]=suggestions(now(),1);if(id){select(id,[],'radio');return}
+    }
   }
   if(ytActive){ytPause();ytPos=0;ytAt=Date.now();state.position=0;try{ytPlayer&&ytReady&&ytPlayer.seekTo(0,true)}catch{}}
   else{audio.pause();audio.currentTime=0;persistPosition()}
@@ -954,6 +975,7 @@ function next(natural=false){
 }
 function previous(){
   if(mediaTime()>3||!state.past.length){seek(0);return}
+  if(state.source?.startsWith('p-mood-')&&!collection(state.source).ids.includes(state.past[0])){seek(0);return}
   const [id,...rest]=state.past;state.past=rest;select(id,[state.id,...state.queue],state.source,true,false);
 }
 function seek(seconds){
@@ -1211,7 +1233,7 @@ async function act(spec,el){
       if(isSong(id))playSingle(id);
       else startList(route()===id&&activeList.length&&collection(id).ids.includes(activeList[0])?activeList:collection(id).ids,null,id);
       break;
-    case 'row':if(route()==='search')playSingle(id);else if(id===state.id&&(ytActive||audio.getAttribute('src')))act('toggle');else startList(activeList,id,route());break;
+    case 'row':if(route()==='search')playSingle(id);else if(id===state.id&&(!route().startsWith('p-mood-')||state.source===route())&&(ytActive||audio.getAttribute('src')))act('toggle');else startList(activeList,id,route());break;
     case 'ytrow':playSingle(id);break;
     case 'next':next();break;
     case 'prev':previous();break;

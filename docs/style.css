@@ -325,6 +325,19 @@ dialog::backdrop{background:#000a;animation:fadeIn .2s ease}
   ::view-transition-old(content),::view-transition-new(content){animation:none!important}
 }
 
+.moods{margin:0 0 26px}
+.moods .heading{margin-bottom:13px}
+.moodgrid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
+.moodgrid button{--tone:203,166,255;gap:9px;min-height:54px;border:1px solid rgba(var(--tone),.19);border-radius:12px;background:linear-gradient(120deg,rgba(var(--tone),.19),rgba(var(--tone),.065));font-size:15px;font-weight:700;transition:background-color .18s}
+.moodgrid svg{color:rgb(var(--tone));flex:none}
+.moodgrid button:nth-child(2){--tone:99,203,255}
+.moodgrid button:nth-child(3){--tone:255,156,99}
+.moodgrid button:nth-child(4){--tone:104,222,180}
+.moodgrid button:nth-child(5){--tone:255,213,108}
+.moodgrid button:nth-child(6){--tone:255,143,184}
+.moodgrid button:is(:hover,:focus-visible){background-color:rgba(var(--tone),.15);border-color:rgb(var(--tone))}
+@container(max-width:860px){.moodgrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container(max-width:450px){.moodgrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.moodgrid button{min-height:46px;justify-content:flex-start;padding-left:15px;font-size:14px}.moodgrid svg{width:19px}}
 /* Keep the artwork and song actions together even with a narrow queue open. */
 .spotlight{position:relative;display:flex;align-items:center;gap:clamp(16px,3cqw,36px);padding:clamp(14px,2.5cqw,28px);margin:18px 0 28px;border-radius:14px;overflow:hidden;background:linear-gradient(115deg,#14101f55,#08070df0)}
 .spotlight>.art{width:clamp(100px,22cqw,204px);box-shadow:0 10px 32px #0007}
