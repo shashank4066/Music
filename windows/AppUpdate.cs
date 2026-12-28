@@ -69,7 +69,7 @@ namespace MusicDesktop
                         else File.Delete(Path.Combine(dest,file));
                     } catch { }
                 }
-                MessageBox.Show("Could not finish the update. Close Music and try again.\n"+ex.Message,"Music");
+                MessageBox.Show("Could not finish the update. Close Lofi Music and try again.\n"+ex.Message,"Lofi Music");
             }
         }
     }
@@ -85,8 +85,8 @@ namespace MusicDesktop
                 using (var client=new HttpClient {Timeout=TimeSpan.FromSeconds(35),MaxResponseContentBufferSize=32000000}) {
                     string data=await client.GetStringAsync(AppUpdate.Base+"update.json");
                     var update=new JavaScriptSerializer().Deserialize<AppUpdate>(data);
-                    if (update.build<=current) { if (manual) Toast("Music is up to date"); return; }
-                    if (!IsLoaded || MessageBox.Show(this,"Music build "+update.build+" is available. Update and restart now?","Music update",
+                    if (update.build<=current) { if (manual) Toast("Lofi Music is up to date"); return; }
+                    if (!IsLoaded || MessageBox.Show(this,"Lofi Music build "+update.build+" is available. Update and restart now?","Lofi Music update",
                         MessageBoxButton.YesNo,MessageBoxImage.Information,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
                     manual=true;
                     Toast("Downloading update…");

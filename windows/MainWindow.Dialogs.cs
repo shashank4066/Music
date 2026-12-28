@@ -120,7 +120,7 @@ namespace MusicDesktop
             {
                 MusicApp.Settings.closeToTray = closeTray.IsChecked == true;
                 MusicApp.SaveSettings();
-                Toast(MusicApp.Settings.closeToTray ? "Closing the window will keep music playing in the tray" : "Closing the window will quit Music");
+                Toast(MusicApp.Settings.closeToTray ? "Closing the window will keep music playing in the tray" : "Closing the window will quit Lofi Music");
             };
             playbackBody.Children.Add(closeTray);
             TextBlock keys = Theme.Label("Keyboard:  Space play/pause  •  Ctrl+← previous  •  Ctrl+→ next  •  Alt+←/→ seek 10s  •  Ctrl+↑/↓ volume  •  Ctrl+M mute  •  Ctrl+X shuffle  •  Ctrl+R repeat  •  Ctrl+S like  •  Ctrl+K search  •  Media keys on your keyboard work too.", 12.5, Theme.Muted, FontWeights.Normal, true);
@@ -156,11 +156,11 @@ namespace MusicDesktop
             clearArt.Padding = new Thickness(16, 9, 16, 9); clearArt.Margin = new Thickness(10, 0, 0, 0);
             dataBtns.Children.Add(clearArt);
             dataBody.Children.Add(dataBtns);
-            root.Children.Add(SettingsSection("Your data", "Your library stays on this device. Music checks GitHub for updates.", dataBody));
+            root.Children.Add(SettingsSection("Your data", "Your library stays on this device. Lofi Music checks GitHub for updates.", dataBody));
 
             // ---- About ----
             StackPanel aboutBody = new StackPanel();
-            aboutBody.Children.Add(Theme.Label("Music for Windows  •  native desktop edition", 15, Theme.TextBrush, FontWeights.SemiBold));
+            aboutBody.Children.Add(Theme.Label("Lofi Music for Windows  •  native desktop edition", 15, Theme.TextBrush, FontWeights.SemiBold));
             TextBlock about = Theme.Label("A native WPF app with a local catalog, playlists and personalized mixes. Online songs play in full through the official embedded YouTube IFrame Player; local MP3, M4A, WAV, FLAC, OGG and OPUS files stream straight from your disk.", 13.5, Theme.Muted, FontWeights.Normal, true);
             about.Margin = new Thickness(0, 8, 0, 0);
             aboutBody.Children.Add(about);
@@ -455,7 +455,7 @@ namespace MusicDesktop
             Track t = MusicApp.Track(id);
             if (t == null || !t.IsLocal) return;
             string name = t.name;
-            ShowConfirm("Remove from library?", "Remove “" + name + "” from your Music library? The audio file on your disk is not deleted.", "Remove", () =>
+            ShowConfirm("Remove from library?", "Remove “" + name + "” from your Lofi Music library? The audio file on your disk is not deleted.", "Remove", () =>
             {
                 CloseModal();
                 bool wasCurrent = State.id == id;

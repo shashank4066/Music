@@ -86,7 +86,7 @@ namespace MusicDesktop
         {
             Theme.InitStyles();
             SettingsData settings = MusicApp.Settings;
-            Title = "Music";
+            Title = "Lofi Music";
             Background = Theme.Bg;
             MinWidth = 1040; MinHeight = 680;
             Width = Math.Max(1040, settings.width);
@@ -277,7 +277,7 @@ namespace MusicDesktop
             Ui.SetColumns(brand, GridLength.Auto, GridLength.Auto);
             Border logo = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(16), Background = Theme.Green, Child = Theme.Icon("audio-lines", 17, Theme.Black, 2.2) };
             brand.Children.Add(logo);
-            TextBlock brandText = Theme.Label("Music", 22, Theme.TextBrush, FontWeights.Bold);
+            TextBlock brandText = Theme.Label("Lofi Music", 22, Theme.TextBrush, FontWeights.Bold);
             brandText.Margin = new Thickness(10, 0, 0, 0);
             Ui.Place(brandText, 1, 0);
             brand.Children.Add(brandText);
@@ -641,7 +641,7 @@ namespace MusicDesktop
                 {
                     MusicApp.Settings.trayHintShown = true;
                     MusicApp.SaveSettings();
-                    try { tray.ShowBalloonTip(3000, "Music", "Music keeps playing in the background. Click the tray icon to reopen.", System.Windows.Forms.ToolTipIcon.None); } catch { }
+                    try { tray.ShowBalloonTip(3000, "Lofi Music", "Lofi Music keeps playing in the background. Click the tray icon to reopen.", System.Windows.Forms.ToolTipIcon.None); } catch { }
                 }
                 return;
             }
@@ -1846,12 +1846,12 @@ namespace MusicDesktop
                 tray = new System.Windows.Forms.NotifyIcon();
                 try { tray.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location); } catch { }
                 if (tray.Icon == null) tray.Icon = System.Drawing.SystemIcons.Application;
-                tray.Text = "Music";
+                tray.Text = "Lofi Music";
                 System.Windows.Forms.ContextMenuStrip menu = new System.Windows.Forms.ContextMenuStrip();
                 System.Windows.Forms.ToolStripMenuItem toggle = new System.Windows.Forms.ToolStripMenuItem("Play", null, (s, e) => OnUi(TogglePlay));
                 System.Windows.Forms.ToolStripMenuItem next = new System.Windows.Forms.ToolStripMenuItem("Next", null, (s, e) => OnUi(() => Next(false)));
                 System.Windows.Forms.ToolStripMenuItem prev = new System.Windows.Forms.ToolStripMenuItem("Previous", null, (s, e) => OnUi(Previous));
-                System.Windows.Forms.ToolStripMenuItem show = new System.Windows.Forms.ToolStripMenuItem("Open Music", null, (s, e) => OnUi(ShowFromTray));
+                System.Windows.Forms.ToolStripMenuItem show = new System.Windows.Forms.ToolStripMenuItem("Open Lofi Music", null, (s, e) => OnUi(ShowFromTray));
                 System.Windows.Forms.ToolStripMenuItem quit = new System.Windows.Forms.ToolStripMenuItem("Quit", null, (s, e) => OnUi(ExitApp));
                 menu.Items.Add(toggle); menu.Items.Add(next); menu.Items.Add(prev); menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
                 menu.Items.Add(show); menu.Items.Add(quit);

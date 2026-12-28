@@ -27,7 +27,7 @@ namespace MusicDesktop
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Music could not start: " + ex.Message, "Music", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show("Lofi Music could not start: " + ex.Message, "Lofi Music", MessageBoxButton.OK, MessageBoxImage.Error);
                 return;
             }
 
@@ -36,7 +36,7 @@ namespace MusicDesktop
             {
                 MusicApp.Log("unhandled: " + e.Exception);
                 e.Handled = true;
-                try { MessageBox.Show("Something went wrong: " + e.Exception.Message, "Music"); } catch { }
+                try { MessageBox.Show("Something went wrong: " + e.Exception.Message, "Lofi Music"); } catch { }
             };
 
             MainWindow window = null;
@@ -49,7 +49,7 @@ namespace MusicDesktop
             catch (Exception ex)
             {
                 MusicApp.Log("window: " + ex);
-                MessageBox.Show("Music could not open its window: " + ex.Message, "Music", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show("Lofi Music could not open its window: " + ex.Message, "Lofi Music", MessageBoxButton.OK, MessageBoxImage.Error);
                 app.Shutdown();
                 return;
             }

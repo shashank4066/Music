@@ -160,7 +160,7 @@ namespace MusicDesktop
             StackPanel text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             TextBlock eyebrow = Theme.Label(lead != null && State.recent.Contains(lead.id) ? "JUMP BACK IN" : "SONG OF THE DAY", 12, new SolidColorBrush(Color.FromRgb(0xB9, 0xA8, 0xE8)), FontWeights.SemiBold);
             text.Children.Add(eyebrow);
-            TextBlock h1 = Theme.Label(lead?.name ?? "Music", 36, Theme.TextBrush, FontWeights.Bold);
+            TextBlock h1 = Theme.Label(lead?.name ?? "Lofi Music", 36, Theme.TextBrush, FontWeights.Bold);
             h1.Margin = new Thickness(0, 8, 0, 6);
             text.Children.Add(h1);
             TextBlock sub = Theme.Label(lead?.artist ?? "Browse your library", 14.5, new SolidColorBrush(Color.FromRgb(0xD0, 0xCB, 0xDB)), FontWeights.Normal, true);
@@ -227,7 +227,7 @@ namespace MusicDesktop
                 FrameworkElement view = BuildShelf(shelf.Name, shelf.Ids, shelf.Key);
                 if (view != null) root.Children.Add(view);
             }
-            if (root.Children.Count == 0) root.Children.Add(Heading("Welcome to Music", 28));
+            if (root.Children.Count == 0) root.Children.Add(Heading("Welcome to Lofi Music", 28));
             return root;
         }
 
@@ -270,7 +270,7 @@ namespace MusicDesktop
             }
             double total = 0;
             foreach (string id in col.Ids) { Track t = MusicApp.Track(id); if (t != null) total += t.duration; }
-            string meta = (col.Id == "liked" || files || history || youtube || col.Editable ? ("You") : (col.Artist != "" ? col.Artist : "Music"));
+            string meta = (col.Id == "liked" || files || history || youtube || col.Editable ? ("You") : (col.Artist != "" ? col.Artist : "Lofi Music"));
             string metaLine = meta + "  •  " + CatalogService.Qty(col.Ids.Count);
             if (total > 0) metaLine += "  •  " + FmtLong(total);
             text.Children.Add(Theme.Label(metaLine, 13.5, Theme.Muted));
