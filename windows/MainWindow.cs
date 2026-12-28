@@ -1177,7 +1177,18 @@ namespace MusicDesktop
                 StartList(ids, null, s.source);
                 return;
             }
-            if ((s.auto || !natural) && cur.type == "Music")
+            bool mood = (s.source ?? "").StartsWith("p-mood-");
+            if (mood && (s.auto || !natural))
+            {
+                var pool = CatalogService.ResolveCollection(s.source).Ids;
+                var choices = pool.Where(id => id != s.id).ToList();
+                if (choices.Count > 0)
+                {
+                    StartList(pool, s.shuffle ? Shuffled(choices)[0] : choices[0], s.source);
+                    return;
+                }
+            }
+            if (!mood && (s.auto || !natural) && cur.type == "Music")
             {
                 List<string> ids = CatalogService.Suggestions(cur);
                 if (ids.Count > 0)
@@ -1197,7 +1208,8 @@ namespace MusicDesktop
         void Previous()
         {
             AppState s = State;
-            if (Engine.Position > 3 || s.past.Count == 0)
+            if (Engine.Position > 3 || s.past.Count == 0 ||
+                ((s.source ?? "").StartsWith("p-mood-") && !CatalogService.ResolveCollection(s.source).Ids.Contains(s.past[0])))
             {
                 SeekTo(0);
                 return;

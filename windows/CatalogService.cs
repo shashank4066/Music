@@ -69,7 +69,14 @@ namespace MusicDesktop
             MixInfo mix = MusicApp.Catalog.mixes.FirstOrDefault(x => x.id == id);
             if (mix != null)
             {
-                return Make(mix.id, mix.name, "Playlist", mix.ids, mix.image);
+                var playlist = Make(mix.id, mix.name, "Playlist", mix.ids, mix.image);
+                if (mix.id.StartsWith("p-mood-"))
+                {
+                    playlist.Ids.RemoveAll(idToSkip => s.hidden.Contains(idToSkip));
+                    playlist.Image = ImageOf(playlist.Ids);
+                    playlist.Description = mix.description;
+                }
+                return playlist;
             }
             DailyInfo daily = MusicApp.Catalog.daily.FirstOrDefault(x => x.id == id);
             if (daily != null)
@@ -276,6 +283,11 @@ namespace MusicDesktop
         public static List<string> Suggestions(Track anchor, int count)
         {
             HashSet<string> skip = new HashSet<string>(S.queue.Concat(S.recent.Take(10)).Concat(S.past.Take(6)));
+            if ((S.source ?? "").StartsWith("p-mood-"))
+            {
+                skip.Add(anchor.id);
+                return ResolveCollection(S.source).Ids.Where(id => !skip.Contains(id)).Take(count).ToList();
+            }
             return Diverse(RecsFor(anchor).Where(id => !skip.Contains(id)), count, 1);
         }
         public static HomeData Home()

@@ -195,6 +195,20 @@ namespace MusicDesktop
             hero.Children.Add(heroInner);
             root.Children.Add(hero);
 
+            root.Children.Add(Heading("Moods & events", 22, 12));
+            WrapPanel moods = new WrapPanel { Margin = new Thickness(14, 2, 6, 12) };
+            string[] symbols = { "sparkles", "car", "audio-lines", "moon", "headphones", "heart" };
+            foreach (MixInfo mood in MusicApp.Catalog.mixes.Where(m => m.id.StartsWith("p-mood-")))
+            {
+                string moodId = mood.id;
+                Button choice = Theme.MakeButton(PillText(symbols[moods.Children.Count % symbols.Length], mood.name),
+                    mood.description, () => Navigate(moodId), Theme.OutlinePill);
+                choice.Padding = new Thickness(15, 10, 15, 10);
+                choice.Margin = new Thickness(0, 0, 8, 8);
+                moods.Children.Add(choice);
+            }
+            root.Children.Add(moods);
+
             // Quick pins
             if (data.Pins.Count > 0)
             {
