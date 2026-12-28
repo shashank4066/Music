@@ -209,7 +209,6 @@ public final class MainActivity extends Activity {
             }
         });
         player.loadUrl(ROOT + "index.html");
-        checkUpdate(false);
     }
 
     @Override protected void onActivityResult(int code, int status, Intent data) {
