@@ -117,7 +117,7 @@ test('A cold service worker caches the complete app and serves it without a netw
   assert.equal((await read('api/youtube/../../secrets')).status,403);
   assert.equal((await read('api/other')).status,403);
   assert.equal((await read('sans.woff2',{Range:'bytes=12-20'})).status,206);
-  assert.equal(source('sw.js').includes("prefix+'2.4.1'"),true);
+  assert.equal(source('sw.js').includes("prefix+'2.5.0'"),true);
 });
 
 test('iTunes helpers normalize preview clips and search URLs',()=>{
@@ -393,7 +393,7 @@ test('shareBase falls back to lofimusic.in for local/native hosts and preserves 
   const html=source('index.html');
   assert.ok(html.includes('<link rel="canonical" href="https://lofimusic.in/">'));
   assert.ok(html.includes('<meta property="og:url" content="https://lofimusic.in/">'));
-  assert.ok(source('sw.js').includes("prefix+'2.4.1'"));
+  assert.ok(source('sw.js').includes("prefix+'2.5.0'"));
 });
 
 test('Mobile background interruptions resume online songs from the saved spot',()=>{
@@ -631,4 +631,29 @@ test('Only active playback sends a presence ID, and pauses remove it',async()=>{
   assert.match(ctx.listenerBadge(),/strong>3</);
   ctx.fetch=async()=>{throw Error('offline')};mode=1;await poll();
   assert.match(ctx.listenerBadge(),/hidden/);
+});
+
+test('Party set links reproduce filtered tracks, respect hidden IDs and follow the energy curve',()=>{
+  const {partyTracks,partyById,partySet,partySettings,partyMatches}=vm.runInNewContext(source('catalog.js')+'\n({partyTracks,partyById,partySet,partySettings,partyMatches})');
+  const levels=new Map(partyTracks.map(([id,,level])=>[id,level]));
+  assert.equal(levels.size,partyTracks.length);
+  assert.ok(partyTracks.every(([id])=>/^r\d+$/.test(partyById.get(id).artistId)));
+  const base={lang:'hp',style:'',energy:'peak',crowd:'mid',artists:[],seed:5009};
+  for(const lang of ['h','p','e','hp','hpe'])for(const style of ['','t','r','de'])for(const energy of ['peak','rise','late','flow']){
+    const p={...base,lang,style,energy};
+    const set=partySet(p),ids=set.ids;
+    assert.deepEqual(partySet(partySettings(set.id)).ids,ids);
+    assert.equal(ids.length,new Set(ids).size);
+    assert.deepEqual(new Set(ids),new Set(partyMatches(p).map(row=>row[0])));
+    const sequence=ids.map(id=>levels.get(id));
+    if(energy==='peak')assert.ok(sequence.every(n=>n===3));
+    if(energy==='rise')assert.ok(sequence.every((n,i)=>!i||n>=sequence[i-1]));
+    if(energy==='late')assert.ok(sequence.every((n,i)=>n<3&&(!i||n<=sequence[i-1])));
+    if(ids.length)assert.ok(!partySet(p,[ids[0]]).ids.includes(ids[0]));
+  }
+  const fav=partyById.get(partySet(base).ids.at(-1)).artistId;
+  const preferred=partySet({...base,artists:[fav]});
+  assert.equal(partyById.get(preferred.ids[0]).artistId,fav);
+  assert.notDeepEqual(partySet({...base,crowd:'small'}).ids,partySet({...base,crowd:'big'}).ids);
+  assert.equal(partySettings('p-mood-set-<script>'),null);
 });
