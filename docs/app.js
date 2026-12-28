@@ -168,7 +168,7 @@ function art(o,extra=''){
   if(o.image){
     const large=extra==='coverHD';
     const src=large?(resolvedCovers.get(o.image)||coverSources(o.image)[0]):o.image;
-    return `<span class="art photo ${o.kind==='Artist'?'round':''} ${extra}"><img src="${h(src)}" ${large?'data-original="'+h(o.image)+'" fetchpriority="high"':'loading="lazy"'} alt="" decoding="async" referrerpolicy="no-referrer"></span>`;
+    return `<span class="art photo ${o.image.startsWith('https://i.ytimg.com/')&&o.kind!=='Artist'?'wide':''} ${o.kind==='Artist'?'round':''} ${extra}"><img src="${h(src)}" ${large?'data-original="'+h(o.image)+'" fetchpriority="high"':'loading="lazy"'} alt="" decoding="async" referrerpolicy="no-referrer"></span>`;
   }
   const icon=o.id==='liked'?svg('heart',32,true):svg('music-2',32);
   return `<span class="art ${o.id==='liked'?'purple':'emptyart'} ${o.kind==='Artist'?'round':''} ${extra}">${icon}</span>`;
@@ -282,7 +282,12 @@ function home(ranked=recs()){
     ${btn('settings','settings','Settings','mobileprefs')}</section>`:btn('settings','settings','Settings');
   const shortcuts=values([...state.custom.map(p=>p.id),'liked','p1','p2','p0','p4','p6','p10','p9'])
     .filter(id=>!state.omitted.includes(id)&&item(id)).slice(0,8);
-  return banner+shelf('Picked for you',discover,'picks')+
+  const release='https://github.com/shashank4066/Music/releases/download/apps-latest/';
+  const downloads=nativePlayer?'':`<nav class="downloads" aria-label="Download Music">
+    <a href="${release}Music-Android.apk" download>${svg('circle-arrow-down',17)}Android APK <small>Debug</small></a>
+    <a href="${release}Music-Windows-x64.zip" download>${svg('circle-arrow-down',17)}Windows x64 ZIP</a>
+  </nav>`;
+  return banner+downloads+shelf('Picked for you',discover,'picks')+
     shelf('Because you played '+(lead?.name||''),related,'because')+
     shelf('Recently played',history.slice(1,9),'recents')+
     '<div class="quick">'+shortcuts.map(id=>tile(item(id))).join('')+'</div>'+
