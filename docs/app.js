@@ -1332,11 +1332,10 @@ async function act(spec,el){
         const reg=await navigator.serviceWorker.getRegistration();
         if(!reg)throw Error();
         await reg.update();
-        if(reg.waiting)offerUpdate(reg.waiting);
+        if(reg.waiting){webUpdate=reg.waiting;message('Update ready. Choose Update and restart in Settings.')}
         else message(reg.installing?'Preparing update…':'Lofi Music is up to date.');
       }catch{message('Could not check for updates. Try again when online.')}
       break;
-    case 'applyupdate':applyUpdate();break;
     case 'install':{
       if(!canInstall())break;
       const release='https://github.com/shashank4066/Music/releases/download/apps-latest/';
@@ -1509,27 +1508,24 @@ document.addEventListener('keydown',e=>{
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e});
 window.addEventListener('appinstalled',()=>{installed=true;installPrompt=null;top()});
 standalone.addEventListener?.('change',top);
-function offerUpdate(worker){
-  webUpdate=worker;
-  if(!dialog.open)modal('Update available','<p>Restart Lofi Music to use the new version. This will interrupt playback.</p>'+option('applyupdate','rotate-ccw','Update and restart')+option('dismiss','x','Later'));
-  else message('Update available in Settings');
+// Leave new versions waiting until the player closes or a listener restarts from Settings.
+let restartRequested=false;
+function applyUpdate(){
+  if(!webUpdate)return;
+  persistPosition();save();restartRequested=true;webUpdate.postMessage('activate');
 }
-function applyUpdate(){if(webUpdate){persistPosition();save();webUpdate.postMessage('activate')}}
 if('serviceWorker' in navigator&&['https:','http:'].includes(location.protocol)&&!nativePlayer){
-  // When an updated worker takes over, reload once so the tab runs the new app files instead of
-  // the previous version's cached ones. The first-ever install does not reload.
-  let hadController=!!navigator.serviceWorker.controller;
-  let swReloaded=false;
+  // Another tab may activate a new version while this one is playing.
   navigator.serviceWorker.addEventListener('controllerchange',()=>{
-    if(!hadController){hadController=true;return}
-    if(!swReloaded){swReloaded=true;location.reload()}
+    webUpdate=null;
+    if(restartRequested){restartRequested=false;location.reload()}
   });
   navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(reg=>{
     const watch=()=>{const w=reg.installing;if(w)w.addEventListener('statechange',()=>{
-      if(w.state==='installed'&&navigator.serviceWorker.controller)offerUpdate(w);
+      if(w.state==='installed'&&navigator.serviceWorker.controller)webUpdate=w;
     })};
     reg.addEventListener('updatefound',watch);watch();
-    if(reg.waiting&&hadController)offerUpdate(reg.waiting);
+    if(reg.waiting)webUpdate=reg.waiting;
     setInterval(()=>reg.update().catch(()=>{}),6*3600000);
   }).catch(()=>message('Offline cache unavailable'));
 }
