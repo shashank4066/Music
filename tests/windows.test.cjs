@@ -43,7 +43,7 @@ test('Embedded catalog and icon set were exported from the web app data', () => 
   assert.equal(catalog.catalog.length, 166);
   assert.equal(catalog.artists.length, 122);
   assert.equal(catalog.albums.length, 152);
-  assert.equal(catalog.mixes.length, 12);
+  assert.equal(catalog.mixes.length, 18);
   assert.equal(catalog.daily.length, 8);
   for (const track of catalog.catalog) {
     assert.ok(track.id && track.name && track.artist, 'catalog track needs id, name and artist');

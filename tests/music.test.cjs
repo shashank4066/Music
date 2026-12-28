@@ -19,7 +19,7 @@ test('Prompted playlists match mood, tempo, length and artist',()=>{
 test('Catalog is built from real songs with real artwork and resolved mixes, artists and albums',()=>{
   const ids=new Set(data.catalog.map(t=>t.id));
   assert.equal(ids.size,166);
-  assert.equal(data.mixes.length,12);
+  assert.equal(data.mixes.length,18);
   const artistIds=new Set(data.artists.map(a=>a.id));
   const albumIds=new Set(data.albums.map(a=>a.id));
   for(const t of data.catalog){
@@ -117,7 +117,7 @@ test('A cold service worker caches the complete app and serves it without a netw
   assert.equal((await read('api/youtube/../../secrets')).status,403);
   assert.equal((await read('api/other')).status,403);
   assert.equal((await read('sans.woff2',{Range:'bytes=12-20'})).status,206);
-  assert.equal(source('sw.js').includes("prefix+'2.3.4'"),true);
+  assert.equal(source('sw.js').includes("prefix+'2.4.0'"),true);
 });
 
 test('iTunes helpers normalize preview clips and search URLs',()=>{
@@ -393,7 +393,7 @@ test('shareBase falls back to lofimusic.in for local/native hosts and preserves 
   const html=source('index.html');
   assert.ok(html.includes('<link rel="canonical" href="https://lofimusic.in/">'));
   assert.ok(html.includes('<meta property="og:url" content="https://lofimusic.in/">'));
-  assert.ok(source('sw.js').includes("prefix+'2.3.4'"));
+  assert.ok(source('sw.js').includes("prefix+'2.4.0'"));
 });
 
 test('Mobile background interruptions resume online songs from the saved spot',()=>{
@@ -579,4 +579,36 @@ test('Waiting updates stay silent and only a requested restart reloads playback'
   ctx.applyUpdate();assert.equal(events.sent,'activate');
   events.controllerchange();events.controllerchange();
   assert.equal(events.reloads,1);
+});
+
+test('Mood queues omit hidden tracks and stay in the selected mix across shuffle and autoplay',()=>{
+  const moods=data.mixes.filter(m=>m.id.startsWith('p-mood-'));
+  assert.deepEqual(Array.from(moods,m=>m.name),['Party','Road Trip','Workout','Chill','Focus','Romance']);
+  const win=JSON.parse(fs.readFileSync(path.join(__dirname,'../windows/catalog.json'),'utf8'));
+  assert.deepEqual(win.mixes.filter(m=>m.id.startsWith('p-mood-')),JSON.parse(JSON.stringify(moods)));
+  const app=source('app.js'),state={custom:[],past:[],recent:[],queue:[],repeat:0,auto:true};
+  const track=id=>data.catalog.find(t=>t.id===id);
+  const ctx={state,track,isSong:id=>!!track(id),clean:ids=>ids.filter(track),now:()=>track(state.id),
+    select:(id,queue,source)=>Object.assign(state,{id,queue,source}),ytActive:false,
+    audio:{pause(){ctx.stopped=true}},persistPosition(){},playback(){}};
+  vm.runInNewContext(source('catalog.js')+'\n'+app.slice(app.indexOf('function collection('),app.indexOf('function item('))+
+    app.slice(app.indexOf('function suggestions('),app.indexOf('function moodPicker('))+
+    app.slice(app.indexOf('function startList('),app.indexOf('function previous(')),ctx);
+  for(const m of moods){
+    assert.equal(new Set(m.ids).size,m.ids.length);
+    state.hidden=[m.ids[0]];
+    const ids=ctx.collection(m.id).ids;
+    assert.deepEqual([...ids],Array.from(m.ids).slice(1));
+    for(const shuffle of [false,true]){
+      state.shuffle=shuffle;ctx.startList(ids,null,m.id);
+      assert.equal(new Set([state.id,...state.queue]).size,ids.length);
+      for(let i=0;i<ids.length*2;i++){
+        const last=state.id;ctx.next(true);
+        assert.equal(state.source,m.id);assert.ok(ids.includes(state.id));assert.notEqual(last,state.id);
+        assert.ok(ctx.suggestions(track(state.id)).every(id=>ids.includes(id)));
+      }
+      state.queue=[];state.auto=false;ctx.stopped=false;ctx.next(true);
+      assert.ok(ctx.stopped);state.auto=true;
+    }
+  }
 });
