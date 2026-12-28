@@ -542,3 +542,106 @@ function promptedMix(input,tracks,prefs){
   }
   return pool.sort((a,b)=>score(b)-score(a)).slice(0,count).map(t=>t.id);
 }
+
+// Party metadata: track ID, language, intensity (1–3), and style codes. Keep row order stable for shared sets.
+const partyTracks=[
+  ["ytT2fqkODA3wg","h",3,"dt"],
+  ["ytn2u81Ujc93g","h",3,"d"],
+  ["ytplUxChXs3w8","h",3,"dt"],
+  ["ytewlzLEDkl28","h",3,"dt"],
+  ["ytsRlA7JWTj04","h",3,"d"],
+  ["ytSD4Z8dlZPd8","h",3,"d"],
+  ["ytbdesdebUFLE","h",3,"d"],
+  ["ytNbyHNASFi6U","h",2,"dt"],
+  ["ytv2-9rIL_f4w","h",2,"de"],
+  ["ytpGmbUdf6lEM","h",3,"r"],
+  ["ytXsn0QjMN3fM","h",1,"t"],
+  ["ytRVeLrwoB_xw","h",1,"t"],
+  ["ytbKZTnnFU9HA","h",1,"t"],
+  ["ytBddP6PYo2gs","h",1,"d"],
+  ["ytCb6wuzOurPc","h",1,"t"],
+  ["ytGVhmynWOPoM","p",3,"d"],
+  ["ytvVkPlzc5nAA","p",3,"dt"],
+  ["ytcWMxCE2HTag","p",3,"d"],
+  ["ytiX4qQlm-0NY","p",3,"drt"],
+  ["ytdCmp56tSSmA","p",3,"dr"],
+  ["ytcqP8I5aaud8","p",2,"r"],
+  ["ytDAqxAqq_jhg","p",2,"r"],
+  ["ytH1Cxq1MFCuo","p",2,"r"],
+  ["ytwequHd_6Dvw","p",2,"d"],
+  ["ytvX2cDW8LUWk","p",2,"d"],
+  ["ytmZQH8CPQ-wo","p",1,"d"],
+  ["yt6RrEQJNZwPQ","p",2,"r"],
+  ["ytYZAFd9o3RYQ","p",2,"r"],
+  ["yt7Ya2U8XN_Zw","e",3,"d"],
+  ["ytTUVcZfQe-Kw","e",3,"d"],
+  ["ytoygrmJFKYZY","e",3,"d"],
+  ["yt2Abk1jAONjw","e",3,"dt"],
+  ["ytuSD4vsh1zDA","e",3,"dt"],
+  ["ytzHESy8XsJPs","e",3,"d"],
+  ["ytyd8jh9QYfEs","e",3,"dt"],
+  ["ytPWgvGjAhvIw","e",3,"dt"],
+  ["ytGxBSyx85Kp8","e",3,"drt"],
+  ["ytdW2MmuA1nI4","e",3,"dt"],
+  ["ytDUT5rEU6pqM","e",3,"dt"],
+  ["yt4m48GqaOz90","e",3,"det"],
+  ["ytLOZuxwVk7TU","e",3,"dt"],
+  ["ytC27NShgTQE4","e",3,"dt"],
+  ["yt5qm8PH4xAss","e",3,"rt"],
+  ["ytYVkUvmDQ3HY","e",3,"rt"],
+  ["ytPsO6ZnUZI0g","e",3,"re"],
+  ["ytJRfuAukYTKg","e",3,"e"],
+  ["ytkOkQ4T5WO9E","e",3,"de"],
+  ["ytIcrbM1l_BoI","e",3,"e"],
+  ["ytfHI8X4OXluQ","e",3,"d"],
+  ["ytJGwWNGJdvx8","e",2,"d"],
+  ["yt0zGcUoRlhmw","e",2,"e"],
+  ["ytpsn_rs_a5O0","e",2,"e"],
+  ["ytCvBfHwUxHIk","e",2,"t"],
+  ["ytvIaH35-MLsk","e",2,"dt"],
+  ["ytC-u5WLJ9Yk4","e",2,"t"],
+  ["ytz6Wq59qrdB0","e",1,"t"],
+  ["ytMrTz5xjmso4","e",1,"t"],
+  ["ytpQV0WEdT_OE","e",1,"d"],
+  ["yt1gU-ELcGGqg","e",2,"r"]
+];
+const partyLanguages={h:'Hindi',p:'Punjabi',e:'English'};
+const partyStyles={d:'Dance & pop',t:'Throwbacks',r:'Hip-hop',e:'Electronic'};
+const partyEnergy={peak:'Dance floor',rise:'Warm up',flow:'Mixed energy',late:'Wind down'};
+const partyCrowds={small:'Small group',mid:'House party',big:'Big crowd'};
+const partyById=new Map(catalog.map(t=>[t.id,t]));
+function partyMatches(p,hidden=[]){
+  return partyTracks.filter(([id,lang,level,styles])=>partyById.has(id)&&!hidden.includes(id)&&p.lang.includes(lang)&&
+    (!p.style||[...p.style].some(s=>styles.includes(s)))&&
+    (p.energy!=='peak'||level===3)&&(p.energy!=='late'||level<3));
+}
+function partyCode(p){
+  return 'p-mood-set-'+[p.lang,p.style,p.energy,p.crowd,p.artists.join('_'),p.seed].join('.');
+}
+function partySettings(id){
+  const m=/^p-mood-set-([hpe]{1,3})\.([dtre]{0,4})\.(peak|rise|flow|late)\.(small|mid|big)\.((?:r\d{1,3}(?:_r\d{1,3}){0,7})?)\.(\d{1,7})$/.exec(id);
+  if(!m)return null;
+  return {lang:m[1],style:m[2],energy:m[3],crowd:m[4],artists:m[5]?m[5].split('_'):[],seed:+m[6]};
+}
+function partySet(p,hidden=[]){
+  const pool=partyMatches(p,hidden),ids=[],langs=[...p.lang];
+  let seed=p.seed+1,lastArtist='';
+  const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};
+  // Pace the set without ever relaxing the language, style or energy filters.
+  const aim={small:1,mid:2,big:3}[p.crowd];
+  while(pool.length){
+    const target=p.energy==='rise'?1:p.energy==='late'?3:p.energy==='peak'?3:aim;
+    const paceWeight=p.energy==='rise'||p.energy==='late'?15:2.4;
+    let best=0,score=-Infinity;
+    pool.forEach(([id,lang,level,styles],i)=>{
+      const t=partyById.get(id);
+      const fit=random()+Number(lang===langs[ids.length%langs.length])*1.7+
+        Number(p.artists.includes(t.artistId))*3-Number(t.artistId===lastArtist)*4-
+        Math.abs(level-target)*paceWeight+(p.crowd==='big'&&styles.includes('d')?1:p.crowd==='small'&&styles.includes('t')?1:0);
+      if(fit>score){score=fit;best=i}
+    });
+    const [id]=pool.splice(best,1)[0];ids.push(id);lastArtist=partyById.get(id).artistId;
+  }
+  const languages=langs.map(l=>partyLanguages[l]).join(' + ');
+  return {id:partyCode(p),kind:'Playlist',name:partyEnergy[p.energy]+' · '+languages,description:[partyCrowds[p.crowd],...[...p.style].map(s=>partyStyles[s])].join(' · '),image:partyById.get(ids[0])?.image||'',ids};
+}

@@ -103,6 +103,10 @@ function message(text){
 function collection(id){
   if(!id)return null;
   const custom=state.custom.find(x=>x.id===id);if(custom)return {...custom,image:track(custom.ids[0])?.image||'',kind:'Playlist',editable:true};
+  if(id.startsWith('p-mood-set-')){
+    const p=partySettings(id);
+    return p?partySet(p,state.hidden):null;
+  }
   if(id.startsWith('p-mood-')){
     const mood=moodMixes.find(m=>m.id===id);
     if(!mood)return null;
@@ -271,7 +275,7 @@ function suggestions(t,count=6){
 function moodPicker(){
   const symbols=['sparkles','car','audio-lines','moon','headphones','heart'];
   return `<section class="moods" aria-labelledby="mood-title"><div class="heading"><h2 id="mood-title">Moods & events</h2></div>
-    <div class="moodgrid">${moodMixes.map((mix,i)=>`<button data-do="open:${mix.id}" title="${h(mix.description)}">${svg(symbols[i],21)}${h(mix.name)}</button>`).join('')}</div></section>`;
+    <div class="moodgrid">${moodMixes.map((mix,i)=>`<button data-do="${mix.id==='p-mood-party'?'party':'open:'+mix.id}" title="${h(mix.description)}">${svg(symbols[i],21)}${h(mix.name)}</button>`).join('')}</div></section>`;
 }
 function home(ranked=recs()){
   const visible=id=>isSong(id)&&!state.hidden.includes(id)&&!state.omitted.includes(id);
@@ -564,6 +568,7 @@ function detail(o){
   if(sort!=='Custom order')ids.sort((a,b)=>sort==='Duration'?track(a).duration-track(b).duration:track(a)[sort==='Title'?'name':'artist'].localeCompare(track(b)[sort==='Title'?'name':'artist']));
   return `<div class="hero">${art(o,'coverHD')}<div><small>${o.kind}</small><h1>${h(o.name)}</h1>
   <div class="description">${h(o.description||'')}</div><b>${h(by)}</b> • ${qty(count)}${duration?' • '+clock(duration):''}</div></div>
+  ${o.id==='p-mood-party'||o.id.startsWith('p-mood-set-')?`<button class="partyEdit" data-do="party:${o.id}">${svg('sparkles',17)}${o.id==='p-mood-party'?'Build a party set':'Edit party set'}</button>`:''}
   <div class="actions">${playBtn(o.id)}${btn('shuffle','shuffle','Shuffle',state.shuffle?'green':'',25)}${more}${btn('context:'+o.id,'ellipsis','More options','',25)}<label>${svg('search',18)}<input id="filter" placeholder="Filter" value="${h(filter)}" aria-label="Filter tracks"></label><button data-do="sort">${sort} ${svg('list',17)}</button></div>
   ${ids.length?'<div class="tablehead"><span>#　 Title</span><span>Album</span>'+svg('clock-3',16)+'</div>'+rows(ids):`<div class="empty"><h2>${filter?'No matches':liked?'Songs you like will appear here':youtube?'Search for songs above, or paste a video link in the search box':files?'Import your own MP3, M4A, WAV, FLAC or OGG files — free, on this device':history?'Your history starts with a play':'Add your first song'}</h2><button class="primary" data-do="${files?'import':o.editable?'addsongs:'+o.id:youtube?'ytadd':'browse'}">${files?'Choose files':o.editable?'Add songs':youtube?'Add a song':'Find music'}</button></div>`}
   ${also}`;
@@ -1076,6 +1081,68 @@ function modal(title,content){
   dialog.innerHTML=`<div class="sidehead"><h2>${h(title)}</h2>${btn('dismiss','x','Close')}</div>${content}`;
   if(!dialog.open)dialog.showModal();dialog.scrollTop=0;
 }
+// Party setup stays local. A shared URL includes the filters and order seed.
+function partyBuilder(id){
+  const initial=partySettings(id||'');
+  const p=initial||{lang:'hp',style:'',energy:'peak',crowd:'mid',artists:[],seed:0};
+  let step=0;
+  modal('Build a party set','<div id="partySetup"></div>');
+  const root=$('partySetup');
+  const pick=(field,key,name,selected,detail='')=>`<button type="button" data-party="${field}" value="${h(key)}" aria-pressed="${selected}"><span>${h(name)}</span>${detail?`<small>${h(detail)}</small>`:''}</button>`;
+  function draw(){
+    const tracks=partyMatches(step?p:{...p,energy:'flow'},state.hidden);
+    const artists=new Map(tracks.map(([id])=>{const t=track(id);return [t.artistId,t.artist]}));
+    if(step===2)p.artists=p.artists.filter(a=>artists.has(a));
+    const heading=['What should we play?','Set the pace','Pick favourite artists'][step];
+    const options=(field,labels,notes={})=>Object.entries(labels).map(([key,name])=>pick(field,key,name,
+      ['lang','style'].includes(field)?p[field].includes(key):p[field]===key,notes[key])).join('');
+    let body;
+    if(step===0){
+      body=`<p>Choose one or more languages.</p><div class="partyChoices triple">${options('lang',partyLanguages)}</div>
+        <h4>Styles <span>Optional</span></h4><div class="partyChoices">${options('style',partyStyles)}</div>
+        <p>Leave styles open to include every genre.</p>`;
+    }else if(step===1){
+      body=`<div class="partyChoices">${options('energy',partyEnergy,{peak:'High energy only',rise:'Build up slowly',flow:'Play a variety',late:'Ease into slower songs'})}</div>
+        <h4>Who’s here?</h4><div class="partyChoices triple">${options('crowd',partyCrowds,{small:'Up to 6',mid:'7–20',big:'21+'})}</div>
+        <p>${{small:'Familiar throwbacks come first.',mid:'We’ll balance favourites and fresh picks.',big:'Dance tracks take priority.'}[p.crowd]}</p>`;
+    }else{
+      body=`<p>Choose up to 8 artists to hear them earlier, or leave this open.</p>
+        <div class="partyChoices artists">${[...artists].sort((a,b)=>a[1].localeCompare(b[1])).map(([key,name])=>pick('artist',key,name,p.artists.includes(key))).join('')}</div>`;
+    }
+    const candidates=tracks.length;
+    root.innerHTML=`<div class="partySteps" aria-label="Step ${step+1} of 3">${[0,1,2].map(i=>`<span class="${i<=step?'done':''}"></span>`).join('')}</div>
+      <div class="partyBody"><h3 tabindex="-1">${heading}</h3>${body}</div>
+      <div class="partySummary" role="status">${candidates?qty(candidates)+' · '+clock(tracks.reduce((n,[id])=>n+track(id).duration,0)):!p.lang?'Select a language to continue.':'No matches. Try another style or energy.'}</div>
+      <div class="partyFoot"><button data-party="${step?'back':'original'}">${step?'Back':'Original Party mix'}</button>
+      ${step===2?'<button class="partyPreview" data-party="next">Preview</button>':''}
+      <button class="primary" data-party="${step===2?'start':'next'}" ${candidates?'':'disabled'}>${step===2?'Play set':'Continue'}</button></div>`;
+    if(step===2&&p.artists.length>=8)root.querySelectorAll('[data-party=artist][aria-pressed=false]').forEach(b=>b.disabled=true);
+  }
+  root.onclick=e=>{
+    const b=e.target.closest('[data-party]');if(!b||b.disabled)return;
+    const field=b.dataset.party,key=b.value,scroll=root.querySelector('.partyBody').scrollTop;
+    if(field==='original'){dialog.close();go('p-mood-party');return}
+    if((field==='next'||field==='start')&&step===2){
+      p.seed=Math.floor(Math.random()*1000000);
+      const set=partySet(p,state.hidden);
+      dialog.close();go(set.id);
+      if(field==='start'&&set.ids.length)startList(set.ids,null,set.id);
+      return;
+    }
+    if(field==='next')step++;
+    else if(field==='back')step--;
+    else if(field==='artist')p.artists=toggleIn(p.artists,key);
+    else if(field==='lang'||field==='style')p[field]=p[field].includes(key)?p[field].replace(key,''):p[field]+key;
+    else p[field]=key;
+    draw();
+    if(field==='back'||field==='next')root.querySelector('h3').focus({preventScroll:true});
+    else{
+      root.querySelector('.partyBody').scrollTop=scroll;
+      root.querySelector('[data-party="'+field+'"][value="'+key+'"]')?.focus({preventScroll:true});
+    }
+  };
+  draw();
+}
 function playlistEditor(id,seed){
   const list=id?collection(id):null;
   modal(list?'Edit details':'Create playlist',`<form id="editlist"><input aria-label="Name" required maxlength="80" id="listname" placeholder="Playlist name" value="${h(list?.name||'')}"><textarea aria-label="Description" maxlength="280" id="description" placeholder="Add a description (optional)">${h(list?.description||'')}</textarea><button class="primary">${list?'Save':'Create'}</button></form>`);
@@ -1213,6 +1280,7 @@ async function act(spec,el){
   const t=now();
   switch(a){
     case 'dismiss':break;
+    case 'party':partyBuilder(id);break;
     case 'home':go('home');break;
     case 'back':if(history.length>1)history.back();else go('home');break;
     case 'forward':history.forward();break;

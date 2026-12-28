@@ -427,3 +427,30 @@ dialog::backdrop{background:#000a;animation:fadeIn .2s ease}
   .hoverplay{transform:none}
   button:active,button:active svg{transition:none}
 }
+
+/* The party controls stay reachable while the artist list scrolls. */
+dialog:has(#partySetup){width:min(510px,96vw);max-height:92dvh;padding:22px;background:linear-gradient(150deg,#322644,#19181f 50%);border:1px solid #ffffff19;border-radius:20px}
+dialog:has(#partySetup) .sidehead{margin:0 0 13px}
+#partySetup{display:flex;flex-direction:column;max-height:calc(92dvh - 100px)}
+.partySteps,.partyFoot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none}
+.partySteps span{height:4px;border-radius:5px;flex:1;background:#ffffff22}
+.partySteps .done{background:#c2a1ff}
+.partyBody{overflow:auto;overscroll-behavior:contain;min-height:0;padding:20px 2px 6px;scrollbar-width:thin}
+.partyBody h3{font-size:19px;margin:0 0 12px;outline:none}
+.partyBody h4{margin:22px 0 12px;font-size:16px}
+.partyBody h4 span,.partyBody p{font-weight:450;color:#c9c6cf;font-size:14px}
+.partyBody h4 span{margin-left:6px}
+.partyBody p{margin:10px 0 14px}
+.partyChoices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.partyChoices.triple{grid-template-columns:repeat(3,minmax(0,1fr))}
+.partyChoices button{border:1px solid #ffffff29;background:#ffffff08;border-radius:12px;min-height:47px;padding:12px 6px;flex-direction:column;gap:4px;overflow-wrap:anywhere}
+.partyChoices button:hover{border-color:#c3a6fa}
+.partyChoices button:focus-visible{outline-offset:-3px}
+.partyChoices button[aria-pressed=true]{background:#d6c0ff;color:#211531;border-color:#d6c0ff}
+.partyChoices small{font-size:12px;font-weight:500;opacity:.82}
+.partySummary{font-size:14px;font-weight:650;color:#d8c5ff;margin:6px 0 14px;padding-top:14px;border-top:1px solid #ffffff20}
+.partyFoot button{min-height:44px}
+.partyFoot .primary,.partyEdit{background:var(--green);color:#07150b;border-radius:30px;font-weight:760}
+.partyEdit{padding:11px 16px;margin:0 0 18px}
+@media(max-width:520px){dialog:has(#partySetup){width:100%;padding:16px 16px calc(16px + env(safe-area-inset-bottom));border-radius:18px 18px 0 0}#partySetup{max-height:calc(92dvh - 90px - env(safe-area-inset-bottom))}.partyChoices{gap:7px}.partyChoices button{font-size:13px}.partyFoot .primary{padding-inline:16px}}
+.partyFoot .partyPreview{margin-left:auto;padding:0 10px;color:#dfceff}
