@@ -591,7 +591,6 @@ namespace MusicDesktop
         {
             if (MusicApp.Settings.maximized) WindowState = WindowState.Maximized;
             SetupTray();
-            CheckForUpdates(false);
             InitPlayback();
             RenderAll(false);
             tickTimer.Start();
