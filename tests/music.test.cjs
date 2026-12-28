@@ -117,7 +117,7 @@ test('A cold service worker caches the complete app and serves it without a netw
   assert.equal((await read('api/youtube/../../secrets')).status,403);
   assert.equal((await read('api/other')).status,403);
   assert.equal((await read('sans.woff2',{Range:'bytes=12-20'})).status,206);
-  assert.equal(source('sw.js').includes("prefix+'2.3.3'"),true);
+  assert.equal(source('sw.js').includes("prefix+'2.3.4'"),true);
 });
 
 test('iTunes helpers normalize preview clips and search URLs',()=>{
@@ -393,7 +393,7 @@ test('shareBase falls back to lofimusic.in for local/native hosts and preserves 
   const html=source('index.html');
   assert.ok(html.includes('<link rel="canonical" href="https://lofimusic.in/">'));
   assert.ok(html.includes('<meta property="og:url" content="https://lofimusic.in/">'));
-  assert.ok(source('sw.js').includes("prefix+'2.3.3'"));
+  assert.ok(source('sw.js').includes("prefix+'2.3.4'"));
 });
 
 test('Mobile background interruptions resume online songs from the saved spot',()=>{
@@ -559,4 +559,24 @@ test('pause and resume keep existing cover, queue and slider nodes',()=>{
   vm.runInNewContext(app.slice(app.indexOf('function syncPlaying()'),app.indexOf('function handlePlay()')),ctx);
   ctx.syncPlaying();assert.equal(button['aria-label'],'Pause');assert.equal(button.innerHTML,'pause');
   paused=true;ctx.syncPlaying();assert.equal(button['aria-label'],'Play');assert.equal(button.innerHTML,'play');
+});
+
+test('Waiting updates stay silent and only a requested restart reloads playback',async()=>{
+  const app=source('app.js'),events={},worker={postMessage:value=>events.sent=value};
+  const reg={waiting:worker,addEventListener:(name,fn)=>events[name]=fn};
+  const serviceWorker={controller:{},register:async()=>reg,addEventListener:reg.addEventListener};
+  const ctx={navigator:{serviceWorker},location:{protocol:'https:',reload:()=>events.reloads++},
+    nativePlayer:false,setInterval(){},persistPosition(){},save(){},webUpdate:null};
+  events.reloads=0;
+  vm.runInNewContext(app.slice(app.indexOf('let restartRequested='),app.indexOf('if(/^https?:$/.test(location.protocol)',app.indexOf('let restartRequested='))),ctx);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(ctx.webUpdate,worker);
+  events.controllerchange();
+  assert.equal(events.reloads,0);
+  reg.installing={...worker,state:'installed',addEventListener:reg.addEventListener};
+  events.updatefound();events.statechange();
+  assert.equal(ctx.webUpdate,reg.installing);
+  ctx.applyUpdate();assert.equal(events.sent,'activate');
+  events.controllerchange();events.controllerchange();
+  assert.equal(events.reloads,1);
 });
