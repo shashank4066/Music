@@ -1,7 +1,7 @@
 importScripts('policy.js');
 const scope=new URL(self.registration.scope);
 const prefix='Music:'+scope.pathname+':';
-const version=prefix+'2.4.0';
+const version=prefix+'2.4.1';
 self.addEventListener('install',event=>event.waitUntil((async()=>{
   const cache=await caches.open(version);
   // Bypass the HTTP cache for every file so a new worker never stores stale copies of the app.
@@ -21,6 +21,8 @@ self.addEventListener('fetch',event=>{
   // YouTube's official API, image and IFrame Player hosts, Apple's iTunes metadata hosts and
   // the public Piped/Invidious mirrors used for keyless search are passed straight to the
   // network. They are never cached and never rewritten.
+  // Bypass the offline cache for live presence requests only.
+  if(url.href==='https://lofimusic-listeners.immensedrake1.chatgpt.site/listeners'&&['GET','POST'].includes(req.method))return;
   if(externalAsset(url)){
     event.respondWith((async()=>{try{return await fetch(req)}catch{return new Response(null,{status:503})}})());
     return;

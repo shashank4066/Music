@@ -289,7 +289,7 @@ function home(ranked=recs()){
   const discover=picks([...ranked.filter(fresh),...ranked.filter(id=>!fresh(id))]);
   const banner=lead?`<section class="spotlight">${art(lead,'coverHD')}
     <div class="spotcopy"><small>${history.length?'Jump back in':'Song of the day'}</small>
-    <h1>${h(lead.name)}</h1><p>${h(lead.artist)}</p>
+    <h1>${h(lead.name)}</h1><p>${h(lead.artist)}</p>${listenerBadge()}
     <div class="spotactions">${playBtn(lead.id)}${heart(lead.id)}${btn('context:'+lead.id,'ellipsis','Song options')}</div></div>
     ${btn('settings','settings','Settings','mobileprefs')}</section>`:btn('settings','settings','Settings');
   const shortcuts=values([...state.custom.map(p=>p.id),'liked','p1','p2','p0','p4','p6','p10','p9'])
@@ -630,8 +630,8 @@ function playback(){
     $('expanded').style.setProperty('--tint','#302841');
     const cover=t.image?(resolvedCovers.get(t.image)||t.image):'';
     $('expanded').style.setProperty('--backdrop',cover?'url('+JSON.stringify(cover)+')':'none');
-    $('expanded').innerHTML=`<div class="bigwrap"><div class="bighead">${btn('closefull','chevron-down','Close player','',28)}<b>${h(collection(state.source)?.name||'Now Playing')}</b>${btn('context:'+t.id,'ellipsis','Song options','',25)}</div>
-    <div class="playerStage"><div class="coverStage ${t.yt?'landscape':''}">${t.yt&&showVideo?'<div class="ytph" id="ytph"></div>':art(t,'coverHD')}</div><div class="bigtitle"><div class="lines"><b>${h(t.name)}</b><small>${h(t.artist)}</small></div>${heart(t.id)}</div>
+    $('expanded').innerHTML=`<div class="bigwrap"><div class="bighead">${btn('closefull','chevron-down','Close player','',28)}<div class="playingSource"><b>${h(collection(state.source)?.name||'Now Playing')}</b>${listenerBadge()}</div>${btn('context:'+t.id,'ellipsis','Song options','',25)}</div>
+    <div class="playerStage"><div class="coverStage ${t.yt?'landscape':''}">${t.yt&&showVideo?'<div class="ytph" id="ytph"></div>':art(t,'coverHD')}</div><div class="bigtitle"><div class="lines"><b title="${h(t.name)}">${h(t.name)}</b><small title="${h(t.artist)}">${h(t.artist)}</small></div>${heart(t.id)}</div>
     ${progress()}${controls(true)}<div class="bigfoot">${btn('timer','timer','Sleep timer')}${t.yt?videoBtn:`<button data-do="speed">${state.speed}×</button>`}${btn('share:'+t.id,'share-2','Share') }${btn('panel:queue','list-music','Queue','phoneQueue')}
     <div class="desktopVolume">${btn('mute',vol===0?'volume-x':vol<.5?'volume-1':'volume-2','Mute or unmute')}<input type="range" aria-label="Volume" class="volume" min="0" max="100" value="${vol*100}" style="--pct:${vol*100}%"></div></div></div>
     <aside id="desktopQueue" aria-label="Up next"></aside></div>`;
@@ -656,7 +656,7 @@ function side(){
   el.innerHTML=`<div class="sidehead"><h3>${panel==='queue'?'Queue':'Now Playing'}</h3>${btn('closepanel','x','Close panel')}</div>`+
     (panel==='queue'?`<h4>Now playing</h4>${row(t.id,0,'current')}<div class="sidehead"><h4>Next up</h4><button data-do="clear">Clear queue</button></div>${state.queue.map((id,i)=>row(id,i,'queue')).join('')||'<p>Your queue is empty.</p>'}
     <h4>Recommended</h4>${recommendations.map(suggested).join('')}`:
-    `<button class="sideart" data-do="expand">${art(t,'coverHD')}</button><div class="bigtitle"><div class="lines"><b>${h(t.name)}</b><small>${h(t.artist)}</small></div>${heart(t.id)}</div>
+    `<button class="sideart" data-do="expand">${art(t,'coverHD')}</button><div class="bigtitle"><div class="lines"><b title="${h(t.name)}">${h(t.name)}</b><small title="${h(t.artist)}">${h(t.artist)}</small></div>${heart(t.id)}</div>
     <div class="box"><h3>${h(t.album)}</h3><p>${t.yt?'Online':h(t.genre)}</p>
     ${source}${t.yt?option('ytcopy:'+t.id,'link','Copy link'):t.artistId?option('open:'+t.artistId,'user-round','View artist'):''}</div>
     <div class="sidehead"><h4>Next in queue</h4><button data-do="panel:queue">Open queue</button></div>${state.queue[0]?row(state.queue[0],0,'queue'):state.auto?recommendations.slice(0,1).map(suggested).join(''):''}`);
@@ -1611,7 +1611,60 @@ function clickFeedback(b){
     liked?['scale(.76)','scale(1.22)','scale(1)']:['scale(.89)','scale(1.045)','scale(1)'];
   icon.animate(frames.map(transform=>({transform})),{duration:liked?270:185,easing:'cubic-bezier(.2,.65,.3,1)'});
 }
+// Shared only by tabs that have recently played audio. Never send track metadata.
+const presenceURL='https://lofimusic-listeners.immensedrake1.chatgpt.site/listeners';
+const webPresence=['https://lofimusic.in','https://www.lofimusic.in'].includes(location.origin);
+let listenerCount=null;
+function listenerBadge(){
+  return webPresence?`<span class="listeners" title="Browsers playing music on lofimusic.in in the last 75 seconds" ${listenerCount===null?'hidden':''}>Lofi listeners online: <strong>${listenerCount??''}</strong></span>`:'';
+}
+function monitorListeners(){
+  if(!webPresence)return;
+  const randomId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+  const tab=randomId(),key='lofi:presence';
+  let listener='',active=false,last=0,request=0,leaving=false;
+  function playing(){
+    if(leaving)return false;
+    try{return ytActive?!!(ytReady&&!ytPaused&&ytPlayer?.getPlayerState()===1):
+      !audio.paused&&!audio.ended&&audio.readyState>=3}catch{return false}
+  }
+  function show(count){
+    listenerCount=count;
+    document.querySelectorAll('.listeners').forEach(el=>{
+      el.hidden=count===null;
+      el.querySelector('strong').textContent=count??'';
+    });
+  }
+  async function refresh(force=false){
+    const now=Date.now(),on=playing();
+    if(!force&&on===active&&now-last<25000)return;
+    if(!on&&!active&&(document.hidden||leaving))return;
+    const seq=++request,post=on||active;
+    if(on){
+      const prior=readJSON(key,null);
+      if(prior?.until>now&&/^[0-9a-f]{32}$/.test(prior.id))listener=prior.id;
+      else if(!active||!listener)listener=randomId();
+      writeJSON(key,{id:listener,until:now+90000});
+    }
+    active=on;last=now;
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8500);
+    try{
+      const response=await fetch(presenceURL,{method:post?'POST':'GET',credentials:'omit',referrerPolicy:'no-referrer',
+        body:post?listener+':'+tab+':'+(on?'1':'0'):undefined,keepalive:leaving,signal:controller.signal});
+      if(!response.ok)throw Error();
+      const {count}=await response.json();
+      if(seq===request)show(Number.isSafeInteger(count)&&count>=0?count:null);
+    }catch{if(seq===request)show(null)}finally{clearTimeout(timer)}
+  }
+  setInterval(()=>refresh(),1500);
+  window.addEventListener('pagehide',()=>{leaving=true;refresh(true)});
+  window.addEventListener('pageshow',()=>{leaving=false;refresh()});
+  window.addEventListener('online',()=>refresh(true));
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh(true)});
+  refresh();
+}
 async function boot(){
+  monitorListeners();
   loadLibrary();
   syncTracks();
   await localLibrary();
