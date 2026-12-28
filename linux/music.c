@@ -705,7 +705,6 @@ int main(int argc, char **argv) {
   gtk_header_bar_pack_end(GTK_HEADER_BAR(header), update_button);
   g_signal_connect(update_button, "clicked", G_CALLBACK(check_updates), NULL);
   gtk_widget_show_all(window);
-  check_updates(NULL, NULL);
   gtk_main();
   close_local(&local);
   close(srv);
