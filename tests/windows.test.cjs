@@ -90,3 +90,13 @@ test('Player protocol handles natural end of local files separately from a user 
   assert.match(engine, /state == "ended"/);
   assert.match(engine, /Raise\(EndReached\)/);
 });
+
+test('Windows Party metadata stays aligned with the shared player and supports offline playback', () => {
+  const web = fs.readFileSync(path.join(root,'docs','catalog.js'),'utf8');
+  const expected = require('node:vm').runInNewContext(web + '\nJSON.stringify(partyTracks)');
+  const data = JSON.parse(read('catalog.json'));
+  assert.deepEqual(data.partyTracks.map(t=>[t.id,t.lang,t.level,t.styles]), JSON.parse(expected));
+  assert.equal(read('MainWindow.Views.cs').match(/void PartyBuilder\(/g).length,1);
+  assert.match(read('CatalogService.cs'), /S.source == "files"/);
+  assert.match(read('MainWindow.cs'), /https:\/\/windows\.music\.invalid/);
+});

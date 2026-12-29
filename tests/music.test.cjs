@@ -117,7 +117,7 @@ test('A cold service worker caches the complete app and serves it without a netw
   assert.equal((await read('api/youtube/../../secrets')).status,403);
   assert.equal((await read('api/other')).status,403);
   assert.equal((await read('sans.woff2',{Range:'bytes=12-20'})).status,206);
-  assert.equal(source('sw.js').includes("prefix+'2.5.0'"),true);
+  assert.equal(source('sw.js').includes("prefix+'2.6.0'"),true);
 });
 
 test('iTunes helpers normalize preview clips and search URLs',()=>{
@@ -393,7 +393,7 @@ test('shareBase falls back to lofimusic.in for local/native hosts and preserves 
   const html=source('index.html');
   assert.ok(html.includes('<link rel="canonical" href="https://lofimusic.in/">'));
   assert.ok(html.includes('<meta property="og:url" content="https://lofimusic.in/">'));
-  assert.ok(source('sw.js').includes("prefix+'2.5.0'"));
+  assert.ok(source('sw.js').includes("prefix+'2.6.0'"));
 });
 
 test('Mobile background interruptions resume online songs from the saved spot',()=>{
@@ -656,4 +656,15 @@ test('Party set links reproduce filtered tracks, respect hidden IDs and follow t
   assert.equal(partyById.get(preferred.ids[0]).artistId,fav);
   assert.notDeepEqual(partySet({...base,crowd:'small'}).ids,partySet({...base,crowd:'big'}).ids);
   assert.equal(partySettings('p-mood-set-<script>'),null);
+});
+
+test('Offline navigation keeps the current hash and restricts recommendations to saved audio',()=>{
+  const app=source('app.js'),ctx={navigator:{onLine:false},location:{hash:'#search'},
+    state:{source:'files',queue:[],recent:[],past:[]},collection:()=>({ids:['one','two']})};
+  vm.runInNewContext(app.slice(app.indexOf('const offline='),app.indexOf('\n',app.indexOf('const route=')))+
+    app.slice(app.indexOf('function suggestions('),app.indexOf('function moodPicker('))+';this.current=route',ctx);
+  assert.equal(ctx.current(),'files');
+  assert.deepEqual([...ctx.suggestions({id:'one'})],['two']);
+  ctx.navigator.onLine=true;
+  assert.equal(ctx.current(),'search');
 });
