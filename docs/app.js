@@ -88,7 +88,8 @@ const track=id=>trackMap.get(id);
 const now=()=>track(state.id)||catalog[0];
 const isSong=id=>!!track(id);
 const clean=ids=>ids.filter(isSong);
-const route=()=>location.hash.slice(1)||'home';
+const offline=()=>navigator.onLine===false;
+const route=()=>offline()?'files':location.hash.slice(1)||'home';
 // Unplayed, transient search results should not change Home or the next song.
 const recs=(anchor,off=0)=>recommend(tracks.filter(t=>t.local||t.artistId||state.plays[t.id]||state.likes.includes(t.id)||ytSaved().some(x=>x.id===t.id)),state,anchor,off);
 // Playback engine: catalog and online songs use the official YouTube IFrame Player embedded in
@@ -122,7 +123,7 @@ function collection(id){
   }
   if(id==='liked'){const ids=clean(state.likes);return {id,name:'Liked Songs',image:track(ids[0])?.image||'',ids,kind:'Playlist'};}
   if(id==='youtube'){const ids=ytSaved().map(t=>t.id);return {id,name:'Saved songs',image:track(ids[0])?.image||'',ids,kind:'Playlist'};}
-  if(id==='files'){const ids=locals.map(t=>t.id);return {id,name:'Local Files',image:track(ids[0])?.image||'',ids,kind:'Folder'};}
+  if(id==='files'){const ids=locals.map(t=>t.id);return {id,name:'Offline music',description:offline()?'You’re offline. Play audio saved on this device.':'Import your own audio to listen without internet. YouTube songs require a connection.',image:track(ids[0])?.image||'',ids,kind:'Folder'};}
   if(id==='history'){const ids=clean(state.recent);return {id,name:'Recently played',image:track(ids[0])?.image||'',ids,kind:'History'};}
   if(id==='discover'){const ids=diverse(recommend(tracks,state,null,9,7),18,2);return {id,name:'Discover Weekly',image:track(ids[0])?.image||'',ids,kind:'Playlist'};}
   if(id==='radio'){const cur=now(),ids=diverse(recs(cur),18,2);return {id,name:cur.name+' Radio',image:cur.image||'',ids,kind:'Radio'};}
@@ -233,14 +234,14 @@ function top(){
   $('top').innerHTML=`<div class="brand"><button data-do="home">${logo}Lofi Music</button>${btn('back','chevron-left','Go back','',24)}${btn('forward','chevron-right','Go forward','',24)}</div>
     <div class="find">${btn('home','house','Home','homebtn',25,route()==='home')}<label class="searchbox">${svg('search',25)}<input id="query" value="${h(search)}" autocomplete="off" placeholder="What do you want to play?" aria-label="Search music">${btn('browse','panels-top-left','Browse','',23)}</label></div>
     <div class="tools">${canInstall()?`<button class="install" data-do="install">${svg('circle-arrow-down',17)}Install App</button>`:''}${btn('open:history','history','Listening history','',20)}${btn('settings','settings','Settings')}</div>`;
-  $('mobile').innerHTML=[['home','house','Home'],['browse','search','Search'],['open:library','library-big','Your Library'],['create','plus','Create']].map(([a,icon,name],i)=>{
-    const active=['home','search','library'][i]===route();
+  $('mobile').innerHTML=[['home','house','Home'],['browse','search','Search'],['open:library','library-big','Library'],['open:files','folder-open','Offline'],['create','plus','Create']].map(([a,icon,name],i)=>{
+    const active=['home','search','library','files'][i]===route();
     return `<button class="${active?'white':''}" data-do="${a}">${svg(icon,24,i===0&&active)}${name}</button>`;
   }).join('');
 }
 
 function library(){
-  const ids=values([...state.pins,...state.custom.map(c=>c.id),...state.saved,'liked','youtube','files']);
+  const ids=values([...state.pins,'files',...state.custom.map(c=>c.id),...state.saved,'liked','youtube']);
   let list=ids.map(collection).filter(Boolean).filter(x=>(!libKind||x.kind+'s'===libKind)&&x.name.toLowerCase().includes(libQuery.toLowerCase()));
   if(libSort==='Recents'&&state.recent.length){
     const rank=o=>{const pin=state.pins.indexOf(o.id);if(pin>=0)return pin-1000;
@@ -269,7 +270,7 @@ function diverse(ids,count=12,maxPerArtist=2){
 }
 function suggestions(t,count=6){
   const blocked=new Set([t.id,...state.queue,...state.recent.slice(0,10),...state.past.slice(0,6)]);
-  if(state.source?.startsWith('p-mood-'))return collection(state.source).ids.filter(id=>!blocked.has(id)).slice(0,count);
+  if((state.source==='files'||state.source?.startsWith('p-mood-')))return collection(state.source).ids.filter(id=>!blocked.has(id)).slice(0,count);
   return diverse(recs(t).filter(id=>!blocked.has(id)),count,1);
 }
 function moodPicker(){
@@ -620,6 +621,7 @@ function playback(){
   const focused=controlRef(document.activeElement),queueTop=$('desktopQueue')?.scrollTop||0;
   const wasFull=!$('expanded').hidden;
   const t=now(),vol=state.volume,paused=isPaused(),videoBtn=t.yt?btn('video',showVideo?'video-off':'video',showVideo?'Hide video':'Show video',showVideo?'green':'',18):'';
+  $('player').hidden=offline()&&!t.local;
   $('player').dataset.songId=t.id;
   $('player').innerHTML=`<div class="current"><button class="info" data-do="expand">${art(t)}<span class="lines"><b>${h(t.name)}</b><small>${h(t.artist)}</small></span></button>${heart(t.id)}${btn('toggle',paused?'play':'pause',paused?'Play':'Pause','phoneplay',24,true)}</div>
   <div class="transport">${controls()}${progress()}</div>
@@ -675,7 +677,7 @@ function tick(){
   document.querySelectorAll('.seek').forEach(e=>{e.value=Math.round(1000*time/length);e.setAttribute('aria-valuetext',fmt(time)+' of '+fmt(length));e.style.setProperty('--pct',time/length*100+'%')});
   syncMediaSession();
 }
-function render(){top();library();paintMain();playback()}
+function render(){document.body.classList.toggle('offline',offline());top();library();paintMain();playback()}
 function go(id){
   if(full){full=false;playback()}
   if(mobile()){panel='';side()}
@@ -923,6 +925,7 @@ function loadSong(){
   setMeta();syncYTBox();
 }
 function resume(){
+  if(offline()&&!now().local){message('Import audio to listen offline');return}
   const t=now();
   if(t.yt){
     if(!ytActive)loadSong();
@@ -936,6 +939,8 @@ function resume(){
 }
 function select(id,queue,source,autoplay=true,keepPast=true){
   if(!track(id))return;
+  if(offline()&&!track(id).local){message('This song needs internet');return}
+  if(offline()){source='files';queue=queue.filter(key=>track(key)?.local)}
   persistPosition();
   if(keepPast&&state.id!==id)state.past=[state.id,...state.past].slice(0,80);
   state.id=id;state.queue=clean(queue);state.source=source;state.position=0;recorded=false;
@@ -963,7 +968,7 @@ function next(natural=false){
     const ids=collection(state.source||'')?.ids||[state.id];startList(ids,null,state.source);return;
   }
   if((state.auto||!natural)&&now().type==='Music'){
-    if(state.source?.startsWith('p-mood-')){
+    if((state.source==='files'||state.source?.startsWith('p-mood-'))){
       const pool=collection(state.source).ids;
       const choices=pool.filter(id=>id!==state.id);
       if(choices.length){
@@ -980,7 +985,7 @@ function next(natural=false){
 }
 function previous(){
   if(mediaTime()>3||!state.past.length){seek(0);return}
-  if(state.source?.startsWith('p-mood-')&&!collection(state.source).ids.includes(state.past[0])){seek(0);return}
+  if((state.source==='files'||state.source?.startsWith('p-mood-'))&&!collection(state.source).ids.includes(state.past[0])){seek(0);return}
   const [id,...rest]=state.past;state.past=rest;select(id,[state.id,...state.queue],state.source,true,false);
 }
 function seek(seconds){
@@ -1167,6 +1172,7 @@ function context(id){
     ...(t?[
       ['like:'+id,'heart',state.likes.includes(id)?'Remove from Liked Songs':'Add to Liked Songs'],
       ['choose:'+id,'list-plus','Add to playlist'],
+      ...(t.yt?[[ 'offline:'+id,'circle-arrow-down',locals.some(x=>x.sourceId===id)?'Play offline copy':'Add your file for offline listening']]:[]),
       ['nextup:'+id,'list-music','Play next'],
       ['enqueue:'+id,'list-end','Add to queue'],
       ...(inList?.ids.includes(id)?[['remove:'+id,'circle-minus','Remove from playlist'],['first:'+id,'arrow-up','Move to top']]:[]),
@@ -1237,7 +1243,7 @@ function makePrompt(){
 function settings(){
   modal('Settings',
 
-    option('import','upload','Import audio files')+option('open:files','folder-open','Local Files')+
+    option('import','upload','Import audio files')+option('open:files','folder-open','Offline music')+
     option('open:history','history','Listening history')+
     option('auto',state.auto?'circle-check':'circle-plus','Autoplay similar songs · '+(state.auto?'On':'Off'))+
     option('speed','audio-lines','Playback speed · '+state.speed+'×')+option('timer','timer','Sleep timer')+
@@ -1382,7 +1388,14 @@ async function act(spec,el){
     }
     case 'delete':modal('Delete playlist?',option('confirm:'+id,'trash-2','Delete '+collection(id).name)+option('dismiss','x','Cancel'));break;
     case 'confirm':state.custom=state.custom.filter(x=>x.id!==id);state.pins=exclude(state.pins,id);go('home');library();break;
-    case 'import':$('files').click();break;
+    case 'offline':{
+      const copy=locals.find(x=>x.sourceId===id);
+      if(copy){select(copy.id,[],'files');break}
+      modal('Offline music','<p>This stream requires internet. Choose your own audio file for '+h(track(id).name)+' to save a copy on this device.</p>'+option('attach:'+id,'upload','Choose audio file'));
+      break;
+    }
+    case 'attach':$('files').dataset.source=id;$('files').multiple=false;$('files').click();break;
+    case 'import':delete $('files').dataset.source;$('files').multiple=true;$('files').click();break;
     case 'forget':modal('Remove local copy?',option('drop:'+id,'trash-2','Remove '+track(id).name)+option('dismiss','x','Cancel'));break;
     case 'drop':removeFile(id);break;
     case 'settings':settings();break;
@@ -1473,11 +1486,35 @@ async function localLibrary(){
   if(!track(state.id)){state.id=catalog[0].id;state.position=0}
   if(state.source&&!isSong(state.source)&&!collection(state.source))state.source='p0';
   if(!saved.id)state.id=recs()[0]||catalog[0].id;
+  window.addEventListener('offline',networkChanged);
+  window.addEventListener('online',networkChanged);
+  if(offline())prepareOffline();
   navigate();
+}
+function prepareOffline(){
+  full=false;panel='';showVideo=false;
+  if(dialog.open)dialog.close();
+  if(!now().local){
+    if(ytActive)pauseMedia();
+    const first=locals.find(t=>t.sourceId===state.id)||locals[0];
+    if(first)select(first.id,exclude(locals.map(t=>t.id),first.id),'files',false,false);
+  }else{
+    state.source='files';state.queue=state.queue.filter(id=>track(id)?.local);
+  }
+  state.unshuffled=[];save();
+}
+function networkChanged(){
+  if(offline())prepareOffline();
+  navigate();
+  message(offline()?'Offline · Playing from this device':'Back online');
 }
 async function removeFile(id){
   await useStore('readwrite',s=>s.delete(id));
-  if(state.id===id)select(catalog[0].id,[],'p0',false,false);
+  if(state.id===id){
+    const other=locals.find(t=>t.id!==id);
+    if(other)select(other.id,[],'files',false,false);
+    else{audio.pause();state.id=catalog[0].id;state.position=0;state.queue=[];state.source='p0';loadSong()}
+  }
   locals=locals.filter(t=>t.id!==id);syncTracks();
   for(const k of ['likes','queue','past','recent','hidden'])state[k]=exclude(state[k],id);
   for(const p of state.custom)p.ids=exclude(p.ids,id);
@@ -1493,7 +1530,9 @@ function getDuration(file){
   });
 }
 $('files').onchange=async e=>{
-  const files=[...e.target.files];
+  const source=track(e.target.dataset.source);
+  const files=[...e.target.files].slice(0,source?1:undefined);
+  delete e.target.dataset.source;e.target.multiple=true;
   e.target.value='';if(!files.length)return;
   let added=0;const imported=[];
   for(const blob of files){
@@ -1503,13 +1542,17 @@ $('files').onchange=async e=>{
     const name=parts.length>1?parts.slice(1).join(' - '):(parts[0]||'Local audio');
     const artist=parts.length>1?parts[0]:'Local artist';
     const t={id:'f'+uid(),local:true,name,artist,album:'Local Files',genre:'Local',blob,duration,type:'Music'};
-    try{await useStore('readwrite',s=>s.put(t));locals.unshift(t);syncTracks();imported.push(t);added++}catch{message('Storage full or unavailable');break}
+    if(source)Object.assign(t,{name:source.name,artist:source.artist,sourceId:source.id,image:source.image});
+    try{
+      // Persist actual bytes even if the Android document picker grants temporary access.
+      t.blob=new Blob([await blob.arrayBuffer()],{type:blob.type});
+      await useStore('readwrite',s=>s.put(t));locals.unshift(t);syncTracks();imported.push(t);added++}catch{message('Storage full or unavailable');break}
   }
-  if(added){go('files');render();message('Imported '+added+' of '+files.length+' files')}
+  if(added){if(offline()&&!now().local)prepareOffline();go('files');render();message('Imported '+added+' of '+files.length+' files')}
   else message('Imported 0 of '+files.length+' files');
   // Enrich local files in the background with artwork and metadata from the iTunes Search API.
   // Audio always stays the imported file; one request at a time to respect iTunes rate limits.
-  if(imported.length)(async()=>{
+  if(imported.length&&!source&&!offline())(async()=>{
     let changed=false;
     for(const t of imported){
       if(await enhanceLocalTrack(t)){
@@ -1681,10 +1724,10 @@ function clickFeedback(b){
 }
 // Shared only by tabs that have recently played audio. Never send track metadata.
 const presenceURL='https://lofimusic-listeners.immensedrake1.chatgpt.site/listeners';
-const webPresence=['https://lofimusic.in','https://www.lofimusic.in'].includes(location.origin);
+const webPresence=['https://lofimusic.in','https://www.lofimusic.in','https://music.invalid'].includes(location.origin);
 let listenerCount=null;
 function listenerBadge(){
-  return webPresence?`<span class="listeners" title="Browsers playing music on lofimusic.in in the last 75 seconds" ${listenerCount===null?'hidden':''}>Lofi listeners online: <strong>${listenerCount??''}</strong></span>`:'';
+  return webPresence?`<span class="listeners" title="Active Lofi Music sessions in the last 75 seconds" ${listenerCount===null?'hidden':''}>Lofi listeners online: <strong>${listenerCount??''}</strong></span>`:'';
 }
 function monitorListeners(){
   if(!webPresence)return;
@@ -1704,6 +1747,7 @@ function monitorListeners(){
     });
   }
   async function refresh(force=false){
+    if(globalThis.navigator?.onLine===false){show(null);return}
     const now=Date.now(),on=playing();
     if(!force&&on===active&&now-last<25000)return;
     if(!on&&!active&&(document.hidden||leaving))return;

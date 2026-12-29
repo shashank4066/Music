@@ -454,3 +454,9 @@ dialog:has(#partySetup) .sidehead{margin:0 0 13px}
 .partyEdit{padding:11px 16px;margin:0 0 18px}
 @media(max-width:520px){dialog:has(#partySetup){width:100%;padding:16px 16px calc(16px + env(safe-area-inset-bottom));border-radius:18px 18px 0 0}#partySetup{max-height:calc(92dvh - 90px - env(safe-area-inset-bottom))}.partyChoices{gap:7px}.partyChoices button{font-size:13px}.partyFoot .primary{padding-inline:16px}}
 .partyFoot .partyPreview{margin-left:auto;padding:0 10px;color:#dfceff}
+
+/* Keep device audio accessible even when every network request fails. */
+@media(max-width:760px){#mobile button{width:20%}}
+.offline #library,.offline #mobile,.offline #top .find,.offline #top .tools,.offline #top .brand .icon,.offline .mobileback{display:none}
+.offline #top::after{content:"Offline";color:var(--green);font-weight:700}
+@media(max-width:760px){.offline #player{bottom:calc(10px + env(safe-area-inset-bottom))}}
