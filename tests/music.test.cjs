@@ -117,7 +117,7 @@ test('A cold service worker caches the complete app and serves it without a netw
   assert.equal((await read('api/youtube/../../secrets')).status,403);
   assert.equal((await read('api/other')).status,403);
   assert.equal((await read('sans.woff2',{Range:'bytes=12-20'})).status,206);
-  assert.equal(source('sw.js').includes("prefix+'2.6.0'"),true);
+  assert.equal(source('sw.js').includes("prefix+'2.7.0'"),true);
 });
 
 test('iTunes helpers normalize preview clips and search URLs',()=>{
@@ -333,7 +333,7 @@ test('App shell wires real modules, hidden-by-default video and a strict CSP',()
   for(const f of ['index.html','app.js','style.css','catalog.js','policy.js','sw.js','NOTICE.txt'])assert.ok(!/spotify/i.test(source(f)),f);
   assert.ok(!/spotify/i.test(fs.readFileSync(path.join(__dirname,'../server.cjs'),'utf8')));
   const app=source('app.js'),css=source('style.css');
-  for(const gone of ['30-second previews','itsearch','itresults','itSaved','itState','saveITTrack','previewUrl','Find free previews','iTunes 30-second','importCard','full song','Full song','Connect Spotify','spoken','synth','compose(','Podcasts','Audiobooks','homechips'])assert.ok(!app.includes(gone),gone);
+  for(const gone of ['30-second previews','itsearch','itresults','itSaved','itState','saveITTrack','previewUrl','Find free previews','iTunes 30-second','importCard','full song','Full song','Connect Spotify','spoken','synth.js','synth(','compose(','Podcasts','Audiobooks','homechips'])assert.ok(!app.includes(gone),gone);
   assert.ok(!app.includes("o.id==='previews'")&&!app.includes("if(id==='previews')")&&!app.includes("collection('previews')"));
   // Old saved preview/Spotify entries are dropped on load instead of lingering in the library.
   assert.ok(app.includes('obsoleteId')&&app.includes("id===('s'+'potify')"));
@@ -393,7 +393,7 @@ test('shareBase falls back to lofimusic.in for local/native hosts and preserves 
   const html=source('index.html');
   assert.ok(html.includes('<link rel="canonical" href="https://lofimusic.in/">'));
   assert.ok(html.includes('<meta property="og:url" content="https://lofimusic.in/">'));
-  assert.ok(source('sw.js').includes("prefix+'2.6.0'"));
+  assert.ok(source('sw.js').includes("prefix+'2.7.0'"));
 });
 
 test('Mobile background interruptions resume online songs from the saved spot',()=>{
@@ -489,7 +489,7 @@ test('Next picks exclude the queue, recent songs, duplicates, hidden songs and r
   const recs=t=>data.recommend([...tracks,tracks[5]],state,t);
   assert.equal(new Set(recs(tracks[0])).size,recs(tracks[0]).length);
   const track=id=>tracks.find(t=>t.id===id);
-  const ids=vm.runInNewContext(app.slice(app.indexOf('function diverse('),app.indexOf('function home('))+';suggestions(seed)',{state,seed:tracks[0],track,recs});
+  const ids=vm.runInNewContext(app.slice(app.indexOf('function diverse('),app.indexOf('const exploreMusic='))+';suggestions(seed)',{state,seed:tracks[0],track,recs});
   assert.equal(ids.length,6);
   assert.ok(!tracks.slice(0,5).some(t=>ids.includes(t.id)));
   assert.equal(new Set(ids.map(id=>track(id).artistId)).size,6);
@@ -591,7 +591,7 @@ test('Mood queues omit hidden tracks and stay in the selected mix across shuffle
   const ctx={state,track,isSong:id=>!!track(id),clean:ids=>ids.filter(track),now:()=>track(state.id),
     select:(id,queue,source)=>Object.assign(state,{id,queue,source}),ytActive:false,
     audio:{pause(){ctx.stopped=true}},persistPosition(){},playback(){}};
-  vm.runInNewContext(source('catalog.js')+'\n'+app.slice(app.indexOf('function collection('),app.indexOf('function item('))+
+  vm.runInNewContext(source('catalog.js')+'\n'+app.slice(app.indexOf('const guides='),app.indexOf('function item('))+
     app.slice(app.indexOf('function suggestions('),app.indexOf('function moodPicker('))+
     app.slice(app.indexOf('function startList('),app.indexOf('function previous(')),ctx);
   for(const m of moods){
@@ -667,4 +667,25 @@ test('Offline navigation keeps the current hash and restricts recommendations to
   assert.deepEqual([...ctx.suggestions({id:'one'})],['two']);
   ctx.navigator.onLine=true;
   assert.equal(ctx.current(),'search');
+});
+
+test('Sitemap entries are canonical, linked and point to matching playable playlists',()=>{
+  const sitemap=source('sitemap.xml'),home=source('index.html'),app=source('app.js');
+  assert.match(source('robots.txt'),/Sitemap: https:\/\/lofimusic.in\/sitemap.xml/);
+  const urls=[...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map(m=>m[1]);
+  assert.equal(new Set(urls).size,23);
+  const ctx={state:{custom:[],hidden:[]}};
+  vm.runInNewContext(source('catalog.js')+';const track=id=>catalog.find(t=>t.id===id),isSong=id=>!!track(id);'+app.slice(app.indexOf('const guides='),app.indexOf('function item(')),ctx);
+  for(const url of urls){
+    const slug=new URL(url).pathname.slice(1);
+    const html=source(slug?slug+'.html':'index.html');
+    assert.ok(html.includes('rel="canonical" href="'+url+'"'),url);
+    if(slug)assert.ok(home.includes('href="/'+slug+'"'),url);
+    const schema=[...html.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/g)].map(m=>JSON.parse(m[1]));
+    if(!slug||slug==='about')continue;
+    const id=html.match(/class="open" href="\/#([^"]+)"/)[1];
+    const ids=[...html.matchAll(/<li><a href="\/#([^"]+)"/g)].map(m=>m[1]);
+    assert.deepEqual(ids,[...ctx.collection(id).ids],url);
+    assert.equal(schema.find(s=>s['@type']==='MusicPlaylist').track.length,ids.length);
+  }
 });
