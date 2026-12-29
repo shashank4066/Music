@@ -202,7 +202,7 @@ public final class MainActivity extends Activity {
                 Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 pick.addCategory(Intent.CATEGORY_OPENABLE);
                 pick.setType("audio/*");
-                pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
                 try { startActivityForResult(pick, 9); }
                 catch (ActivityNotFoundException e) { result.onReceiveValue(null); result = null; }
                 return true;
