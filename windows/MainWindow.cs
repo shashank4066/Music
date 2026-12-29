@@ -287,6 +287,7 @@ namespace MusicDesktop
             top.Children.Add(NavPanel);
             NavPanel.Children.Add(MakeNavButton("home", "house", "Home", () => Navigate("home")));
             NavPanel.Children.Add(MakeNavButton("search", "search", "Search", () => Navigate("search")));
+            NavPanel.Children.Add(MakeNavButton("files", "folder-open", "Offline music", () => Navigate("files")));
             NavPanel.Children.Add(MakeNavButton("library", "library-big", "Your Library", () => Navigate("library")));
             Ui.Place(top, 0, 0);
             g.Children.Add(top);
@@ -593,6 +594,7 @@ namespace MusicDesktop
             SetupTray();
             InitPlayback();
             RenderAll(false);
+            CheckNetwork();
             tickTimer.Start();
             try { await Engine.InitAsync(); }
             catch (Exception ex) { MusicApp.Log("engine init: " + ex.Message); }
@@ -622,7 +624,7 @@ namespace MusicDesktop
             Track t = Current;
             double pos = Math.Max(0, State.position);
             if (pos < 1.5) pos = 0;
-            Engine.PreparePaused(t, pos);
+            if (!offline || t.IsLocal) Engine.PreparePaused(t, pos);
         }
 
         void OnWindowClosing(object sender, CancelEventArgs e)
@@ -1053,6 +1055,7 @@ namespace MusicDesktop
         {
             Track t = Current;
             if (Engine == null) return;
+            if (offline && !t.IsLocal) { Navigate("files"); return; }
             if (Engine.HasTrack && Engine.CurrentTrackId == t.id)
             {
                 if (Engine.IsPlaying)
@@ -1090,6 +1093,7 @@ namespace MusicDesktop
             if (t == null) return;
             AppState s = State;
             PersistPosition();
+            if (offline && !t.IsLocal) { Navigate("files"); return; }
             string oldId = s.id;
             if (keepPast && oldId != id && MusicApp.Track(oldId) != null)
             {
@@ -1099,6 +1103,7 @@ namespace MusicDesktop
             }
             s.id = id;
             s.queue = MusicApp.Clean(queue ?? Enumerable.Empty<string>());
+            if (offline) { s.queue.RemoveAll(key => MusicApp.Track(key)?.IsLocal != true); source = "files"; }
             if (!string.IsNullOrEmpty(source)) s.source = source;
             s.position = 0;
             recorded = false;
@@ -1177,7 +1182,7 @@ namespace MusicDesktop
                 StartList(ids, null, s.source);
                 return;
             }
-            bool mood = (s.source ?? "").StartsWith("p-mood-");
+            bool mood = s.source == "files" || (s.source ?? "").StartsWith("p-mood-");
             if (mood && (s.auto || !natural))
             {
                 var pool = CatalogService.ResolveCollection(s.source).Ids;
@@ -1209,7 +1214,7 @@ namespace MusicDesktop
         {
             AppState s = State;
             if (Engine.Position > 3 || s.past.Count == 0 ||
-                ((s.source ?? "").StartsWith("p-mood-") && !CatalogService.ResolveCollection(s.source).Ids.Contains(s.past[0])))
+                ((s.source == "files" || (s.source ?? "").StartsWith("p-mood-")) && !CatalogService.ResolveCollection(s.source).Ids.Contains(s.past[0])))
             {
                 SeekTo(0);
                 return;
@@ -1412,10 +1417,67 @@ namespace MusicDesktop
             }));
         }
 
+        readonly string listenerSession = Guid.NewGuid().ToString("N") + ":" + Guid.NewGuid().ToString("N");
+        readonly System.Net.Http.HttpClient listenerClient = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+        TextBlock listenerLabel;
+        string listenerText = "";
+        bool reporting, lastPlaying, offline;
+        DateTime nextReport;
+        async void RefreshListeners()
+        {
+            bool playing = Engine.IsPlaying;
+            if (reporting || (playing == lastPlaying && DateTime.UtcNow < nextReport)) return;
+            reporting = true;
+            try
+            {
+                bool post = playing || lastPlaying;
+                lastPlaying = playing;
+                nextReport = DateTime.UtcNow.AddSeconds(25);
+                using (var req = new System.Net.Http.HttpRequestMessage(post ? System.Net.Http.HttpMethod.Post : System.Net.Http.HttpMethod.Get,
+                    "https://lofimusic-listeners.immensedrake1.chatgpt.site/listeners"))
+                {
+                    req.Headers.Add("Origin", "https://windows.music.invalid");
+                    if (post) req.Content = new System.Net.Http.StringContent(listenerSession + (playing ? ":1" : ":0"));
+                    using (var response = await listenerClient.SendAsync(req))
+                    {
+                        response.EnsureSuccessStatusCode();
+                        var data = MusicApp.Deserialize<Dictionary<string,int>>(await response.Content.ReadAsStringAsync(), null);
+                        listenerText = "Lofi listeners online: " + data["count"];
+                    }
+                }
+            }
+            catch { listenerText = ""; }
+            finally
+            {
+                reporting = false;
+                if (listenerLabel != null) listenerLabel.Text = listenerText;
+            }
+        }
+
+        void CheckNetwork()
+        {
+            bool disconnected = !System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable();
+            if (disconnected == offline) return;
+            offline = disconnected;
+            nextReport = DateTime.MinValue;
+            if (!offline) { Toast("Back online"); return; }
+            listenerText = "";
+            if (Current.IsLocal)
+            {
+                State.queue.RemoveAll(id => MusicApp.Track(id)?.IsLocal != true);
+                State.source = "files";
+            }
+            else Engine.Pause();
+            Navigate("files");
+            Toast("Offline · Play music from this PC");
+        }
+
         async void OnTick(object sender, EventArgs e)
         {
             if (Engine == null) return;
             tickCount++;
+            if (tickCount % 10 == 0) CheckNetwork();
+            if (!offline) RefreshListeners();
             if ((DateTime.UtcNow - lastPoll).TotalMilliseconds > 330 && Engine.HasTrack)
             {
                 lastPoll = DateTime.UtcNow;

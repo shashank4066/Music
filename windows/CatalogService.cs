@@ -53,11 +53,56 @@ namespace MusicDesktop
             return "";
         }
 
+        public static List<PartyTrack> Matches(string languages, string styles, string energy)
+        {
+            return MusicApp.Catalog.partyTracks.Where(t => languages.Contains(t.lang) &&
+                !S.hidden.Contains(t.id) && MusicApp.Track(t.id) != null &&
+                (styles.Length == 0 || styles.Any(c => t.styles.Contains(c))) &&
+                (energy != "peak" || t.level == 3) && (energy != "late" || t.level < 3)).ToList();
+        }
+
+        public static CollectionInfo Party(string code)
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(code,
+                @"^p-mood-set-([hpe]{1,3})\.([dtre]{0,4})\.(peak|rise|flow|late)\.(small|mid|big)\.((?:r[0-9]{1,3}(?:_r[0-9]{1,3}){0,7})?)\.([0-9]{1,7})$");
+            if (!match.Success) return null;
+            var g = match.Groups;
+            string langs = g[1].Value, energy = g[3].Value, crowd = g[4].Value, previous = "";
+            var favorites = g[5].Value.Split('_');
+            uint seed = uint.Parse(g[6].Value) + 1;
+            var pool = Matches(langs, g[2].Value, energy);
+            var ids = new List<string>();
+            int target = energy == "rise" ? 1 : energy != "flow" ? 3 : crowd == "small" ? 1 : crowd == "big" ? 3 : 2;
+            while (pool.Count > 0)
+            {
+                double best = double.NegativeInfinity;
+                PartyTrack choice = null;
+                foreach (var t in pool)
+                {
+                    string artist = MusicApp.Track(t.id).artistId;
+                    seed = unchecked(seed * 1664525u + 1013904223u);
+                    double score = seed / 4294967296.0 + (t.lang[0] == langs[ids.Count % langs.Length] ? 1.7 : 0)
+                        + (favorites.Contains(artist) ? 3 : 0) - (artist == previous ? 4 : 0)
+                        - Math.Abs(t.level - target) * (energy == "rise" || energy == "late" ? 15 : 2.4)
+                        + ((crowd == "big" && t.styles.Contains("d")) || (crowd == "small" && t.styles.Contains("t")) ? 1 : 0);
+                    if (score > best) { best = score; choice = t; }
+                }
+                ids.Add(choice.id);
+                previous = MusicApp.Track(choice.id).artistId;
+                pool.Remove(choice);
+            }
+            var result = Make(code, "Party · " + string.Join(" + ", langs.Select(c => c == 'h' ? "Hindi" : c == 'p' ? "Punjabi" : "English")), "Playlist", ids, ImageOf(ids));
+            result.Description = (energy == "peak" ? "Dance floor" : energy == "rise" ? "Warm up" : energy == "late" ? "Wind down" : "Mixed energy")
+                + " · " + (crowd == "big" ? "Big crowd" : crowd == "small" ? "Small group" : "House party");
+            return result;
+        }
+
         public static CollectionInfo ResolveCollection(string id)
         {
             if (string.IsNullOrEmpty(id) || MusicApp.Catalog == null) return null;
             AppState s = S;
             if (s == null) return null;
+            if (id.StartsWith("p-mood-set-")) return Party(id);
             Playlist custom = s.custom.FirstOrDefault(x => x.id == id);
             if (custom != null)
             {
@@ -103,7 +148,7 @@ namespace MusicDesktop
             if (id == "files")
             {
                 List<string> ids = MusicApp.AllLocalTracksReady().Select(t => t.id).ToList();
-                return Make("files", "Local Files", "Folder", ids, ImageOf(ids));
+                return Make("files", "Offline music", "Folder", ids, ImageOf(ids));
             }
             if (id == "history")
             {
@@ -283,7 +328,7 @@ namespace MusicDesktop
         public static List<string> Suggestions(Track anchor, int count)
         {
             HashSet<string> skip = new HashSet<string>(S.queue.Concat(S.recent.Take(10)).Concat(S.past.Take(6)));
-            if ((S.source ?? "").StartsWith("p-mood-"))
+            if (S.source == "files" || (S.source ?? "").StartsWith("p-mood-"))
             {
                 skip.Add(anchor.id);
                 return ResolveCollection(S.source).Ids.Where(id => !skip.Contains(id)).Take(count).ToList();

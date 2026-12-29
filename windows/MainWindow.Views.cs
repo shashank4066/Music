@@ -18,6 +18,77 @@ namespace MusicDesktop
         // Shared view helpers
         // =====================================================================
 
+        void PartyBuilder(string initial = "")
+        {
+            var parts = initial.StartsWith("p-mood-set-") ? initial.Substring("p-mood-set-".Length).Split('.') :
+                new[] { "hpe", "", "flow", "mid", "", "" };
+            string languages = parts[0], styles = parts[1], energy = parts[2], crowd = parts[3];
+            var artists = parts[4].Split('_').Where(x => x.Length > 0).ToList();
+            int seed = new Random().Next(10000000);
+            int step = 0;
+            var body = new StackPanel();
+            void Draw()
+            {
+                body.Children.Clear();
+                body.Children.Add(Heading("Build a party set   ·   " + (step + 1) + " of 3", 23));
+                var pool = CatalogService.Matches(languages, styles, energy);
+                void Choices(string title, string[] keys, string[] labels, Func<string,bool> selected, Action<string> change)
+                {
+                    body.Children.Add(Heading(title, 16));
+                    var row = new WrapPanel { Margin = new Thickness(10, 0, 0, 0) };
+                    for (int i = 0; i < keys.Length; i++)
+                    {
+                        string key = keys[i];
+                        var b = Theme.MakeButton(Theme.Label((selected(key) ? "✓ " : "") + labels[i], 14,
+                            selected(key) ? Theme.Green : Theme.TextBrush), labels[i], () => { change(key); Draw(); }, Theme.OutlinePill);
+                        b.Margin = new Thickness(3);
+                        row.Children.Add(b);
+                    }
+                    body.Children.Add(row);
+                }
+                if (step == 0)
+                {
+                    Choices("Languages", new[]{"h","p","e"}, new[]{"Hindi","Punjabi","English"}, k => languages.Contains(k),
+                        k => languages = languages.Contains(k) ? languages.Replace(k,"") : languages + k);
+                    Choices("Styles · optional", new[]{"d","t","r","e"}, new[]{"Dance & pop","Throwbacks","Hip-hop","Electronic"}, k => styles.Contains(k),
+                        k => styles = styles.Contains(k) ? styles.Replace(k,"") : styles + k);
+                }
+                else if (step == 1)
+                {
+                    Choices("Energy", new[]{"peak","rise","flow","late"}, new[]{"Dance floor","Warm up","Mixed energy","Wind down"}, k => energy == k, k => energy = k);
+                    Choices("Who’s here?", new[]{"small","mid","big"}, new[]{"Small group","House party","Big crowd"}, k => crowd == k, k => crowd = k);
+                }
+                else
+                {
+                    var names = pool.Select(x => MusicApp.Track(x.id)).GroupBy(t => t.artistId).Select(a => a.First()).OrderBy(t => t.artist).ToList();
+                    artists.RemoveAll(id => !names.Any(t => t.artistId == id));
+                    Choices("Prioritize up to 8 artists · optional", names.Select(t => t.artistId).ToArray(), names.Select(t => t.artist).ToArray(),
+                        artists.Contains, k => { if (!artists.Remove(k) && artists.Count < 8) artists.Add(k); });
+                }
+                body.Children.Add(Heading(pool.Count == 0 ? "Try a different selection" : pool.Count + " matching songs", 15));
+                var actions = new WrapPanel { Margin = new Thickness(12) };
+                void Finish(bool play)
+                {
+                    string code = "p-mood-set-" + string.Join(".", languages, styles, energy, crowd, string.Join("_", artists), seed.ToString());
+                    CloseModal();
+                    Navigate(code);
+                    if (play) PlayCollection(code);
+                }
+                actions.Children.Add(Theme.MakeButton(Theme.Label(step == 0 ? "Original Party mix" : "Back", 14, Theme.TextBrush), "Back", () => {
+                    if (step == 0) { CloseModal(); Navigate("p-mood-party"); } else { step--; Draw(); }
+                }, Theme.OutlinePill));
+                if (step == 2) actions.Children.Add(Theme.MakeButton(Theme.Label("Preview", 14, Theme.TextBrush), "Preview", () => Finish(false), Theme.OutlinePill));
+                var go = Theme.PrimaryButtonOf(null, step == 2 ? "Play set" : "Continue", () => {
+                    if (step == 2) Finish(true); else { step++; Draw(); }
+                });
+                go.IsEnabled = pool.Count > 0;
+                actions.Children.Add(go);
+                body.Children.Add(actions);
+            }
+            Draw();
+            OpenModal(new ScrollViewer { Content = body, MaxHeight = Math.Max(260, ActualHeight - 160), VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, 640);
+        }
+
         static string IconFor(CollectionInfo o)
         {
             if (o == null) return "music-2";
@@ -145,6 +216,9 @@ namespace MusicDesktop
             StackPanel root = new StackPanel();
             Track lead = data.Lead;
 
+            listenerLabel = Theme.Label(listenerText, 14, Theme.Green, FontWeights.SemiBold);
+            listenerLabel.Margin = new Thickness(14, 4, 0, 4);
+            root.Children.Add(listenerLabel);
             // Hero
             Grid hero = new Grid { Height = 252, Margin = new Thickness(8, 6, 8, 10) };
             LinearGradientBrush heroBg = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
@@ -202,7 +276,7 @@ namespace MusicDesktop
             {
                 string moodId = mood.id;
                 Button choice = Theme.MakeButton(PillText(symbols[moods.Children.Count % symbols.Length], mood.name),
-                    mood.description, () => Navigate(moodId), Theme.OutlinePill);
+                    mood.description, () => { if (moodId == "p-mood-party") PartyBuilder(); else Navigate(moodId); }, Theme.OutlinePill);
                 choice.Padding = new Thickness(15, 10, 15, 10);
                 choice.Margin = new Thickness(0, 0, 8, 8);
                 moods.Children.Add(choice);
@@ -315,6 +389,17 @@ namespace MusicDesktop
                 Button edit = Theme.MakeButton(PillText("pencil", "Edit"), "Edit playlist", () => ShowPlaylistEditor(col.Id), Theme.OutlinePill);
                 edit.Padding = new Thickness(20, 12, 20, 12); edit.Margin = new Thickness(10, 0, 0, 0);
                 actions.Children.Add(edit);
+            }
+            if (col.Id.StartsWith("p-mood-set-") || col.Id == "p-mood-party")
+            {
+                var tools = new WrapPanel { Margin = new Thickness(14, 0, 0, 10) };
+                tools.Children.Add(Theme.MakeButton(PillText("sparkles", "Build a party set"), "Choose party music", () => PartyBuilder(col.Id), Theme.OutlinePill));
+                if (col.Id.StartsWith("p-mood-set-"))
+                    tools.Children.Add(Theme.MakeButton(PillText("link", "Copy set link"), "Share on lofimusic.in", () => {
+                        try { Clipboard.SetText("https://lofimusic.in/#" + col.Id); Toast("Party link copied"); }
+                        catch { Toast("Clipboard unavailable"); }
+                    }, Theme.OutlinePill));
+                root.Children.Add(tools);
             }
             if (files)
             {
@@ -637,6 +722,9 @@ namespace MusicDesktop
 
             if (!t.IsLocal && !string.IsNullOrEmpty(t.yt))
             {
+                Track copy = MusicApp.AllLocalTracksReady().FirstOrDefault(x => x.sourceId == t.id);
+                if (copy == null) cm.Items.Add(MenuItemFor("Add your file for offline listening…", () => ImportLocalFiles(t)));
+                else cm.Items.Add(MenuItemFor("Play offline copy", () => StartList(new[] { copy.id }, copy.id, "files")));
                 bool savedYt = State.youtube.Any(x => x.id == t.id);
                 cm.Items.Add(new Separator());
                 cm.Items.Add(MenuItemFor(savedYt ? "Remove from Saved songs" : "Save to Saved songs", () => ToggleSaveTrack(t)));

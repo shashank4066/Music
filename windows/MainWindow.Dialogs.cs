@@ -419,12 +419,14 @@ namespace MusicDesktop
         // Local audio files
         // =====================================================================
 
-        void ImportLocalFiles()
+        void ImportLocalFiles() { ImportLocalFiles(null); }
+
+        void ImportLocalFiles(Track source)
         {
             OpenFileDialog dlg = new OpenFileDialog
             {
-                Multiselect = true,
-                Title = "Import audio files",
+                Multiselect = source == null,
+                Title = source == null ? "Import audio files" : "Choose your own audio for " + source.name,
                 Filter = "Audio files|*.mp3;*.m4a;*.wav;*.flac;*.ogg;*.oga;*.opus;*.aac;*.wma;*.mp4;*.webm|All files|*.*"
             };
             bool? ok = dlg.ShowDialog(this);
@@ -435,7 +437,17 @@ namespace MusicDesktop
                 try
                 {
                     Track t = MusicApp.AddLocalFile(path);
-                    if (t != null) added++;
+                    if (t != null)
+                    {
+                        if (source != null)
+                        {
+                            t.sourceId = source.id;
+                            t.name = source.name;
+                            t.artist = source.artist;
+                            t.image = source.image;
+                        }
+                        added++;
+                    }
                 }
                 catch (Exception ex) { MusicApp.Log("import: " + ex.Message); }
             }

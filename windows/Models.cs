@@ -22,6 +22,7 @@ namespace MusicDesktop
         public double duration { get; set; }
         public string type { get; set; }
         public bool local { get; set; }
+        public string sourceId { get; set; }
         public string path { get; set; }
         public bool enriched { get; set; }
 
@@ -86,11 +87,20 @@ namespace MusicDesktop
         public string image { get; set; }
     }
 
+    public class PartyTrack
+    {
+        public string id { get; set; }
+        public string lang { get; set; }
+        public int level { get; set; }
+        public string styles { get; set; }
+    }
+
     public class CatalogData
     {
         public List<Track> catalog { get; set; }
         public List<ArtistInfo> artists { get; set; }
         public List<AlbumInfo> albums { get; set; }
+        public List<PartyTrack> partyTracks { get; set; }
         public List<MixInfo> mixes { get; set; }
         public List<DailyInfo> daily { get; set; }
         public List<string> genres { get; set; }
