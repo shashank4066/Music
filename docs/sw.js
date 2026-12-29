@@ -1,7 +1,8 @@
 importScripts('policy.js');
+const guidePaths=["about","hindi-songs","punjabi-songs","arijit-singh-songs","party-songs","road-trip-songs","lofi-songs","vibe/study","vibe/focus","vibe/sad","vibe/nature","vibe/chillhop","vibe/ambient","vibe/sleep","vibe/coffee","vibe/relax","vibe/vaporwave","vibe/gaming","vibe/melancholy","vibe/morning","vibe/synth","vibe/jazzhop"];
 const scope=new URL(self.registration.scope);
 const prefix='Music:'+scope.pathname+':';
-const version=prefix+'2.6.0';
+const version=prefix+'2.7.0';
 self.addEventListener('install',event=>event.waitUntil((async()=>{
   const cache=await caches.open(version);
   // Bypass the HTTP cache for every file so a new worker never stores stale copies of the app.
@@ -17,6 +18,10 @@ self.addEventListener('activate',event=>event.waitUntil((async()=>{
 })()));
 self.addEventListener('fetch',event=>{
   const req=event.request,url=new URL(req.url);
+  if(req.method==='GET'&&url.origin===scope.origin&&url.pathname.startsWith(scope.pathname)){
+    const path=url.pathname.slice(scope.pathname.length);
+    if(['robots.txt','sitemap.xml','listen.css'].includes(path)||guidePaths.includes(path.replace(/\.html$/,'')))return;
+  }
   if(!/^https?:$/.test(url.protocol))return;
   // YouTube's official API, image and IFrame Player hosts, Apple's iTunes metadata hosts and
   // the public Piped/Invidious mirrors used for keyless search are passed straight to the
